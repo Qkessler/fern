@@ -35,7 +35,13 @@ const E2EE_FILE_OVERHEAD: u64 = 64;
 const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 
 fn sync_agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into()
+    ureq::Agent::config_builder().timeout_global(Some(timeout)).max_redirects(0).build().into()
+}
+
+fn ensure_not_redirected(response: &ureq::http::Response<ureq::Body>) -> anyhow::Result<()> {
+    let status = response.status();
+    anyhow::ensure!(!status.is_redirection(), "the sync server answered with a redirect (HTTP {})", status.as_u16());
+    Ok(())
 }
 
 /// Sends one sync request and returns the server's answer. Blocking: run it off the UI thread.
@@ -256,8 +262,7 @@ fn transfer_files_with_agent(
                 None => data,
             };
             let url = format!("{files_url}/{}", file_key(name));
-            agent.put(&url).header("Authorization", &auth).send(&payload[..])?;
-            Ok(())
+            ensure_not_redirected(&agent.put(&url).header("Authorization", &auth).send(&payload[..])?)
         })();
         match sent {
             Ok(()) => outcome.synced.push(name.clone()),
@@ -324,7 +329,10 @@ fn download_file(agent: &ureq::Agent, files_url: &str, auth: &str, name: &str) -
     for candidate in candidates {
         let url = format!("{files_url}/{candidate}");
         match agent.get(&url).header("Authorization", auth).call() {
-            Ok(mut response) => return Ok(response.body_mut().with_config().limit(download_limit).read_to_vec()?),
+            Ok(mut response) => {
+                ensure_not_redirected(&response)?;
+                return Ok(response.body_mut().with_config().limit(download_limit).read_to_vec()?);
+            }
             Err(ureq::Error::StatusCode(404)) => continue,
             Err(error) => return Err(error.into()),
         }
@@ -422,6 +430,67 @@ mod tests {
         );
         assert!(result.synced.is_empty());
         assert!(!dir.join("incomplete").exists());
+        Ok(())
+    }
+
+    type RecordedHeaders = Vec<(String, String)>;
+
+    fn recording_server() -> (String, std::sync::mpsc::Receiver<(String, RecordedHeaders)>) {
+        let http = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = http.server_addr().to_ip().unwrap().port();
+        let (sender, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut request in http.incoming_requests() {
+                let mut body = Vec::new();
+                request.as_reader().read_to_end(&mut body).ok();
+                let headers = request
+                    .headers()
+                    .iter()
+                    .map(|header| (header.field.as_str().as_str().to_ascii_lowercase(), header.value.as_str().to_owned()))
+                    .collect();
+                let route = format!("{} {}", request.method(), request.url());
+                let reply = if request.url() == "/sync" {
+                    tiny_http::Response::from_string(r#"{"changes":[],"position":0}"#)
+                } else {
+                    tiny_http::Response::from_string("payload")
+                };
+                sender.send((route, headers)).ok();
+                request.respond(reply).ok();
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), received)
+    }
+
+    #[test]
+    fn redirects_fail_without_forwarding_credentials() -> anyhow::Result<()> {
+        let (elsewhere, received) = recording_server();
+        let http = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", http.server_addr().to_ip().unwrap());
+        std::thread::spawn(move || {
+            for request in http.incoming_requests() {
+                let location = format!("Location: {elsewhere}{}", request.url());
+                let location = location.parse::<tiny_http::Header>().unwrap();
+                request.respond(tiny_http::Response::empty(302).with_header(location)).ok();
+            }
+        });
+        let config = SyncConfig {
+            server,
+            token: "bearer-token".into(),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("fern-sync-redirect-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("upload.txt"), "upload")?;
+
+        assert!(post(&config, &serde_json::json!({})).is_err());
+        let outcome = transfer_files(&config, &dir, &["upload.txt".into()], &["download.txt".into()]);
+        delete_remote_files(&config, &["gone.txt".into()]);
+
+        assert!(outcome.synced.is_empty(), "{:?}", outcome.synced);
+        assert_eq!(outcome.failed.len(), 2);
+        assert!(!dir.join("download.txt").exists());
+        assert_eq!(received.try_iter().count(), 0, "nothing may reach the redirect target");
+        std::fs::remove_dir_all(&dir).ok();
         Ok(())
     }
 
