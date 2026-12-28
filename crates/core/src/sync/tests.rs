@@ -176,6 +176,37 @@ fn sync_settings_and_requests() -> Result<()> {
 }
 
 #[test]
+fn access_service_token_is_stored_without_restarting_sync() -> Result<()> {
+    let store = Store::open_in_memory()?;
+    let config = SyncConfig {
+        server: "https://tasks.example.org".into(),
+        token: "t0ken".into(),
+        ..Default::default()
+    };
+    store.set_sync_config(&config)?;
+    store.add_task("Water the plants")?;
+    let request = store.sync_request()?;
+    store.finish_sync(&request, &serde_json::json!({ "changes": [], "position": 7 }))?;
+
+    let with_access = SyncConfig {
+        access_client_id: " abc.access ".into(),
+        access_client_secret: " s3cret ".into(),
+        ..config
+    };
+    store.set_sync_config(&with_access)?;
+    let saved = store.sync_config()?.unwrap();
+    assert_eq!(saved.access_client_id, "abc.access");
+    assert_eq!(saved.access_client_secret, "s3cret");
+    assert!(saved.has_access_service_token());
+    assert!(!store.has_unsent_changes()?, "an Access credential is not a different server");
+    assert_eq!(store.sync_request()?.body["since"], 7);
+
+    let half = SyncConfig { access_client_secret: String::new(), ..saved };
+    assert!(!half.has_access_service_token(), "both halves are needed");
+    Ok(())
+}
+
+#[test]
 fn the_log_keeps_one_entry_per_row() -> Result<()> {
     let store = Store::open_in_memory()?;
     let task = store.add_task("Draft")?;
@@ -535,6 +566,7 @@ fn e2ee_sync_between_two_stores_and_wrong_passphrase_rejected() -> Result<()> {
         server: "https://sync.example.org".into(),
         token: "tok".into(),
         passphrase: "correct-vault-passphrase".into(),
+        ..Default::default()
     };
     let cfg_wrong = SyncConfig {
         passphrase: "wrong-vault-passphrase".into(),
@@ -750,6 +782,7 @@ fn e2ee_rejects_plaintext_downgrade_injection() -> Result<()> {
         server: "https://sync.example.org".into(),
         token: "tok".into(),
         passphrase: "correct-vault-passphrase".into(),
+        ..Default::default()
     })?;
 
     let injected = plain_sender.add_task("Injected plaintext task")?;

@@ -221,6 +221,8 @@ fn match_secret_kv(text: &str, i: usize) -> Option<(usize, String)> {
     let kw_len = [
         "passphrase",
         "password",
+        "access_client_secret",
+        "client_secret",
         "recovery_key",
         "refresh_token",
         "access_token",
@@ -578,7 +580,8 @@ mod tests {
             "sync_passphrase='single quoted' ",
             "http://[::1]:9000/files/test.pdf ",
             r#"{"token":"json-tok","passphrase":"json-pass"} "#,
-            r#"SyncConfig { token: "dbg-tok", passphrase: "dbg pass" }"#,
+            r#"{"access_client_secret":"json-cf-secret"} "#,
+            r#"SyncConfig { token: "dbg-tok", passphrase: "dbg pass", access_client_secret: "dbg-cf-secret" }"#,
         );
 
         let redacted = redact_sensitive(input);
@@ -609,6 +612,8 @@ mod tests {
             "json-pass",
             "dbg-tok",
             "dbg pass",
+            "dbg-cf-secret",
+            "json-cf-secret",
         ] {
             assert!(!redacted.contains(leaked), "leaked {leaked:?} in: {redacted}");
         }
@@ -657,10 +662,14 @@ mod tests {
         let secret_server = "https://private-fern-host.internal.example:8443";
         let secret_token = "tok_ultra_secret_bearer_999111";
         let secret_passphrase = "ultra-secret-e2ee-passphrase-777";
+        let secret_access_id = "ultra-secret-access-id.access";
+        let secret_access_secret = "ultra-secret-access-secret-555";
         store.set_sync_config(&SyncConfig {
             server: secret_server.to_owned(),
             token: secret_token.to_owned(),
             passphrase: secret_passphrase.to_owned(),
+            access_client_id: secret_access_id.to_owned(),
+            access_client_secret: secret_access_secret.to_owned(),
         })?;
 
         std::fs::write(backups.join("fern-2026-11-20.db"), vec![0u8; 128])?;
@@ -722,6 +731,8 @@ mod tests {
             "private-fern-host.internal.example",
             secret_token,
             secret_passphrase,
+            secret_access_id,
+            secret_access_secret,
             "SUPER_SECRET_TASK_TITLE",
             "TOP_SECRET_TASK_NOTES_BODY",
             "secret-private-tag",

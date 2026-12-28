@@ -508,6 +508,8 @@ fn sync_page_saves_and_reloads_e2ee_passphrase(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("sync-server-input").is_some());
     assert!(cx.debug_bounds("sync-token-input").is_some());
     let pass_bounds = cx.debug_bounds("sync-passphrase-input").unwrap();
+    assert!(cx.debug_bounds("sync-access-client-id-input").is_some());
+    assert!(cx.debug_bounds("sync-access-client-secret-input").is_some());
 
     // Populate server and token, then enter passphrase via real user input + Enter submit.
     settings.update(cx, |s, cx| {
@@ -515,6 +517,8 @@ fn sync_page_saves_and_reloads_e2ee_passphrase(cx: &mut gpui::TestAppContext) {
             .server
             .update(cx, |i, cx| i.set_text("https://sync.example.org", cx));
         s.sync.token.update(cx, |i, cx| i.set_text("tok-123", cx));
+        s.sync.access_client_id.update(cx, |input, cx| input.set_text("client.access", cx));
+        s.sync.access_client_secret.update(cx, |input, cx| input.set_text("client-secret", cx));
     });
     cx.simulate_click(pass_bounds.center(), gpui::Modifiers::default());
     cx.simulate_input("correct-horse-battery-staple");
@@ -525,6 +529,8 @@ fn sync_page_saves_and_reloads_e2ee_passphrase(cx: &mut gpui::TestAppContext) {
     assert_eq!(saved.server, "https://sync.example.org");
     assert_eq!(saved.token, "tok-123");
     assert_eq!(saved.passphrase, "correct-horse-battery-staple");
+    assert_eq!(saved.access_client_id, "client.access");
+    assert_eq!(saved.access_client_secret, "client-secret");
 
     // Reopening SettingsWindow reloads the persisted E2EE passphrase.
     let reloaded = cx.update(|_, cx| cx.new(|cx| SettingsWindow::new(store.clone(), SettingsHost::noop(cx), cx)));
@@ -533,6 +539,7 @@ fn sync_page_saves_and_reloads_e2ee_passphrase(cx: &mut gpui::TestAppContext) {
             reloaded.read(cx).sync.passphrase.read(cx).text(),
             "correct-horse-battery-staple"
         );
+        assert_eq!(reloaded.read(cx).sync.access_client_secret.read(cx).text(), "client-secret");
     });
 }
 

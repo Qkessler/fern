@@ -606,6 +606,7 @@ fn e2ee_store_attachments_survive_and_gc_on_delete() {
             server: "https://sync.example.org".into(),
             token: "test-token-12345678".into(),
             passphrase: "correct horse battery staple".into(),
+            ..Default::default()
         })
         .unwrap();
 

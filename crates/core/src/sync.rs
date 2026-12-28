@@ -184,18 +184,25 @@ fn is_identifier(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Where this device syncs to: the server's address, the token, and optional E2EE passphrase.
+/// Where this device syncs to: the server's address, the token, an optional E2EE passphrase, and an
+/// optional Cloudflare Access service token for servers published behind Cloudflare Access.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncConfig {
     pub server: String,
     pub token: String,
     pub passphrase: String,
+    pub access_client_id: String,
+    pub access_client_secret: String,
 }
 
 impl SyncConfig {
     /// Whether both a server URL and bearer token are configured.
     pub fn is_configured(&self) -> bool {
         !self.server.trim().is_empty() && !self.token.trim().is_empty()
+    }
+
+    pub fn has_access_service_token(&self) -> bool {
+        !self.access_client_id.trim().is_empty() && !self.access_client_secret.trim().is_empty()
     }
 }
 
@@ -209,6 +216,8 @@ pub struct SyncOutcome {
 const SYNC_SERVER: &str = "sync_server";
 const SYNC_TOKEN: &str = "sync_token";
 const SYNC_PASSPHRASE: &str = "sync_passphrase";
+const SYNC_ACCESS_CLIENT_ID: &str = "sync_access_client_id";
+const SYNC_ACCESS_CLIENT_SECRET: &str = "sync_access_client_secret";
 const SYNC_DEVICE: &str = "sync_device";
 const SYNC_SENT: &str = "sync_sent";
 const SYNC_SEEN: &str = "sync_seen";
@@ -272,11 +281,20 @@ impl Store {
         let server = self.setting(SYNC_SERVER)?.unwrap_or_default();
         let token = self.setting(SYNC_TOKEN)?.unwrap_or_default();
         let passphrase = self.setting(SYNC_PASSPHRASE)?.unwrap_or_default();
-        Ok((!server.trim().is_empty()).then_some(SyncConfig { server, token, passphrase }))
+        let access_client_id = self.setting(SYNC_ACCESS_CLIENT_ID)?.unwrap_or_default();
+        let access_client_secret = self.setting(SYNC_ACCESS_CLIENT_SECRET)?.unwrap_or_default();
+        Ok((!server.trim().is_empty()).then_some(SyncConfig {
+            server,
+            token,
+            passphrase,
+            access_client_id,
+            access_client_secret,
+        }))
     }
 
-    /// Sets the server, token, and optional E2EE passphrase. A different server or passphrase
-    /// starts over: everything here is sent again, and everything the server has is received.
+    /// Sets the server, token, optional E2EE passphrase and optional Access service token. A different
+    /// server or passphrase starts over: everything here is sent again, and everything the server has is
+    /// received.
     pub fn set_sync_config(&self, config: &SyncConfig) -> Result<()> {
         let server = config.server.trim();
         self.in_tx(|| {
@@ -290,6 +308,8 @@ impl Store {
             self.set_setting(SYNC_SERVER, server)?;
             self.set_setting(SYNC_TOKEN, config.token.trim())?;
             self.set_setting(SYNC_PASSPHRASE, &config.passphrase)?;
+            self.set_setting(SYNC_ACCESS_CLIENT_ID, config.access_client_id.trim())?;
+            self.set_setting(SYNC_ACCESS_CLIENT_SECRET, config.access_client_secret.trim())?;
             Ok(())
         })
     }

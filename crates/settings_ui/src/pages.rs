@@ -1619,6 +1619,27 @@ impl SettingsWindow {
                             .child(strings.sync_passphrase_hint),
                     )
                     .child(
+                        page_group(colors.surface_background)
+                            .child(field(
+                                "sync-access-client-id-input",
+                                strings.sync_access_client_id,
+                                self.sync.access_client_id.clone(),
+                            ))
+                            .child(field(
+                                "sync-access-client-secret-input",
+                                strings.sync_access_client_secret,
+                                self.sync.access_client_secret.clone(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .px_1()
+                            .text_size(px(11.5))
+                            .text_color(colors.text_muted)
+                            .child(strings.sync_access_hint),
+                    )
+                    .child(
                         div()
                             .px_1()
                             .text_size(px(11.5))

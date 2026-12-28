@@ -230,6 +230,8 @@ struct SyncSettingsState {
     server: Entity<TextInput>,
     token: Entity<TextInput>,
     passphrase: Entity<TextInput>,
+    access_client_id: Entity<TextInput>,
+    access_client_secret: Entity<TextInput>,
     save_task: Option<Task<()>>,
     dirty: bool,
 }
@@ -395,6 +397,8 @@ impl SettingsWindow {
         let sync_server = field("https://fern.example.org", config.server, false, cx);
         let sync_token = field("", config.token, true, cx);
         let sync_passphrase = field(i18n::t(cx).sync_passphrase_placeholder, config.passphrase, true, cx);
+        let sync_access_client_id = field("", config.access_client_id, false, cx);
+        let sync_access_client_secret = field("", config.access_client_secret, true, cx);
         let cloud = cloud_page::CloudSettingsState::new(cx);
         let updates = (host.observe_updater)(cx);
         let feeds = subscriptions::feeds(cx).map(|feeds| cx.observe(&feeds, |_, _, cx| cx.notify()));
@@ -481,6 +485,8 @@ impl SettingsWindow {
                 server: sync_server,
                 token: sync_token,
                 passphrase: sync_passphrase,
+                access_client_id: sync_access_client_id,
+                access_client_secret: sync_access_client_secret,
                 save_task: None,
                 dirty: false,
             },
@@ -634,6 +640,8 @@ impl SettingsWindow {
             server: self.sync.server.read(cx).text().to_owned(),
             token: self.sync.token.read(cx).text().to_owned(),
             passphrase: self.sync.passphrase.read(cx).text().to_owned(),
+            access_client_id: self.sync.access_client_id.read(cx).text().to_owned(),
+            access_client_secret: self.sync.access_client_secret.read(cx).text().to_owned(),
         };
         match self.store.set_sync_config(&config) {
             Ok(()) => cx.emit(SettingsEvent::Changed),

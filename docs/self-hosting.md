@@ -162,6 +162,16 @@ Test and reload Nginx:
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+### Cloudflare Tunnel and Cloudflare Access
+
+If you publish `fern-server` through a Cloudflare Tunnel behind Cloudflare Access, the desktop app can't complete an interactive Access login. Give it a service token instead:
+
+1. In Zero Trust → Access → Service Auth, create a service token and copy its client ID and client secret.
+2. Add an Access application for the sync hostname (for example `sync.example.com`) with a single **Service Auth** policy that includes that token. A hostname-specific application takes precedence over a wildcard one.
+3. In Fern, open **Settings → Data & Sync** and fill in **Access client ID** and **Access client secret** next to the server URL and token.
+
+Fern then sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` with every request to `fern-server`, in addition to `Authorization: Bearer <FERN_TOKEN>`. Both values have to be set, or Fern sends neither. Changing them doesn't restart sync. Cloudflare terminates TLS at its edge, and the tunnel carries traffic to your origin. Without a valid service token, Access denies the request or redirects it to a login page, and sync fails. Fern doesn't follow redirects from the sync server, so enter its final `https://` address.
+
 ---
 
 ## Docker & Docker Compose

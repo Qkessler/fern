@@ -44,6 +44,16 @@ fn ensure_not_redirected(response: &ureq::http::Response<ureq::Body>) -> anyhow:
     Ok(())
 }
 
+fn authorize<Body>(request: ureq::RequestBuilder<Body>, config: &SyncConfig) -> ureq::RequestBuilder<Body> {
+    let request = request.header("Authorization", &format!("Bearer {}", config.token));
+    if !config.has_access_service_token() {
+        return request;
+    }
+    request
+        .header("CF-Access-Client-Id", config.access_client_id.trim())
+        .header("CF-Access-Client-Secret", config.access_client_secret.trim())
+}
+
 /// Sends one sync request and returns the server's answer. Blocking: run it off the UI thread.
 pub fn post(config: &SyncConfig, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
     post_with_limit(&sync_agent(REQUEST_TIMEOUT), config, body, MAX_SYNC_RESPONSE_BYTES)
@@ -56,12 +66,8 @@ fn post_with_limit(
     max_bytes: u64,
 ) -> anyhow::Result<serde_json::Value> {
     let url = format!("{}/sync", config.server.trim().trim_end_matches('/'));
-    let mut response = match agent
-        .post(&url)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .header("Authorization", &format!("Bearer {}", config.token))
+    let request = agent.post(&url).config().http_status_as_error(false).build();
+    let mut response = match authorize(request, config)
         .header("Content-Type", "application/json")
         .send(body.to_string())
     {
@@ -192,20 +198,13 @@ fn delete_remote_files_with_agent(agent: &ureq::Agent, config: &SyncConfig, name
         return;
     }
     let files_url = format!("{}/files", config.server.trim().trim_end_matches('/'));
-    let auth = format!("Bearer {}", config.token);
     for name in names {
         if validate_file_name(name).is_err() {
             continue;
         }
         let url = format!("{files_url}/{}", file_key(name));
-        match agent
-            .delete(&url)
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("Authorization", &auth)
-            .call()
-        {
+        let request = agent.delete(&url).config().http_status_as_error(false).build();
+        match authorize(request, config).call() {
             Ok(resp) => {
                 let code = resp.status().as_u16();
                 if !resp.status().is_success() && code != 404 && code != 405 {
@@ -233,7 +232,6 @@ fn transfer_files_with_agent(
     download: &[String],
 ) -> FileTransfers {
     let files_url = format!("{}/files", config.server.trim().trim_end_matches('/'));
-    let auth = format!("Bearer {}", config.token);
     let mut outcome = FileTransfers::default();
     let e2ee_key = if config.passphrase.is_empty() {
         None
@@ -262,7 +260,7 @@ fn transfer_files_with_agent(
                 None => data,
             };
             let url = format!("{files_url}/{}", file_key(name));
-            ensure_not_redirected(&agent.put(&url).header("Authorization", &auth).send(&payload[..])?)
+            ensure_not_redirected(&authorize(agent.put(&url), config).send(&payload[..])?)
         })();
         match sent {
             Ok(()) => outcome.synced.push(name.clone()),
@@ -276,7 +274,7 @@ fn transfer_files_with_agent(
         }
     }
     for name in download {
-        let fetched = download_file(agent, &files_url, &auth, name).and_then(|data| {
+        let fetched = download_file(agent, config, &files_url, name).and_then(|data| {
             let plain = match (&e2ee_key, e2ee::is_encrypted_file(&data)) {
                 (Some(key), _) => key.decrypt_file(name, &data)?,
                 (None, true) => return Err(anyhow::Error::new(E2eeError::PassphraseRequired)),
@@ -307,7 +305,7 @@ fn validate_file_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn download_file(agent: &ureq::Agent, files_url: &str, auth: &str, name: &str) -> anyhow::Result<Vec<u8>> {
+fn download_file(agent: &ureq::Agent, config: &SyncConfig, files_url: &str, name: &str) -> anyhow::Result<Vec<u8>> {
     validate_file_name(name)?;
     let key = file_key(name);
     let strict = encode_file_key(name, false);
@@ -328,7 +326,7 @@ fn download_file(agent: &ureq::Agent, files_url: &str, auth: &str, name: &str) -
     let download_limit = MAX_ATTACHMENT_BYTES + E2EE_FILE_OVERHEAD;
     for candidate in candidates {
         let url = format!("{files_url}/{candidate}");
-        match agent.get(&url).header("Authorization", auth).call() {
+        match authorize(agent.get(&url), config).call() {
             Ok(mut response) => {
                 ensure_not_redirected(&response)?;
                 return Ok(response.body_mut().with_config().limit(download_limit).read_to_vec()?);
@@ -461,6 +459,41 @@ mod tests {
         (format!("http://127.0.0.1:{port}"), received)
     }
 
+    fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        headers.iter().find(|(field, _)| field == name).map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn every_request_carries_the_access_service_token() -> anyhow::Result<()> {
+        let (server, received) = recording_server();
+        let config = SyncConfig {
+            server,
+            token: "bearer-token".into(),
+            access_client_id: "client.access".into(),
+            access_client_secret: "client-secret".into(),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("fern-sync-access-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("upload.txt"), "upload")?;
+
+        post(&config, &serde_json::json!({}))?;
+        let outcome = transfer_files(&config, &dir, &["upload.txt".into()], &["download.txt".into()]);
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        delete_remote_files(&config, &["gone.txt".into()]);
+
+        let requests: Vec<_> = received.try_iter().collect();
+        let routes: Vec<_> = requests.iter().map(|(route, _)| route.split(' ').next().unwrap_or_default()).collect();
+        assert_eq!(routes, ["POST", "PUT", "GET", "DELETE"]);
+        for (route, headers) in &requests {
+            assert_eq!(header(headers, "authorization"), Some("Bearer bearer-token"), "{route}");
+            assert_eq!(header(headers, "cf-access-client-id"), Some("client.access"), "{route}");
+            assert_eq!(header(headers, "cf-access-client-secret"), Some("client-secret"), "{route}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
     #[test]
     fn redirects_fail_without_forwarding_credentials() -> anyhow::Result<()> {
         let (elsewhere, received) = recording_server();
@@ -476,6 +509,8 @@ mod tests {
         let config = SyncConfig {
             server,
             token: "bearer-token".into(),
+            access_client_id: "client.access".into(),
+            access_client_secret: "client-secret".into(),
             ..Default::default()
         };
         let dir = std::env::temp_dir().join(format!("fern-sync-redirect-{}", uuid::Uuid::now_v7()));
@@ -491,6 +526,23 @@ mod tests {
         assert!(!dir.join("download.txt").exists());
         assert_eq!(received.try_iter().count(), 0, "nothing may reach the redirect target");
         std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn requests_without_an_access_service_token_send_no_access_headers() -> anyhow::Result<()> {
+        let (server, received) = recording_server();
+        let config = SyncConfig {
+            server,
+            token: "bearer-token".into(),
+            access_client_id: "only-the-id".into(),
+            ..Default::default()
+        };
+        post(&config, &serde_json::json!({}))?;
+        let (_, headers) = received.recv_timeout(Duration::from_secs(5))?;
+        assert_eq!(header(&headers, "authorization"), Some("Bearer bearer-token"));
+        assert_eq!(header(&headers, "cf-access-client-id"), None);
+        assert_eq!(header(&headers, "cf-access-client-secret"), None);
         Ok(())
     }
 
@@ -761,6 +813,7 @@ mod tests {
             server: format!("http://127.0.0.1:{port}"),
             token: token.to_owned(),
             passphrase: "correct-horse-battery-staple".to_owned(),
+            ..Default::default()
         };
         let sent = transfer_files(&sender_config, &sender_dir, &[attachment_name.to_owned()], &[]);
         assert!(sent.failed.is_empty(), "{:?}", sent.failed);
