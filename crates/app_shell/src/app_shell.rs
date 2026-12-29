@@ -164,7 +164,15 @@ impl_workspace_section!(
         }
     },
     CalendarView,
-    HorizonsView,
+    HorizonsView {
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |horizons, cx| horizons.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |horizons, cx| horizons.go_home(window, cx));
+        }
+    },
     MatrixView,
     CountdownView {
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
