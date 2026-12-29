@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, Styled, Window, div, px,
 };
 use theme::ActiveTheme;
 
+use crate::test_id::TestId as _;
 use crate::traits::ClickHandler;
 use crate::{Button, ButtonVariant, Clickable, LabelSize, Modal};
 
@@ -150,15 +151,13 @@ impl RenderOnce for ConfirmDialog {
             .gap_2()
             .child(
                 div()
-                    .when(cfg!(test), |el| el.debug_selector(|| "confirm-dialog-cancel".to_owned()))
+                    .test_id(|| "confirm-dialog-cancel".to_owned())
                     .child(cancel_btn),
             )
             .when_some(self.secondary_action, |row, (label, handler)| {
                 row.child(
                     div()
-                        .when(cfg!(test), |el| {
-                            el.debug_selector(|| "confirm-dialog-secondary".to_owned())
-                        })
+                        .test_id(|| "confirm-dialog-secondary".to_owned())
                         .child(
                             Button::new(secondary_id, label)
                                 .variant(ButtonVariant::Secondary)
@@ -168,9 +167,7 @@ impl RenderOnce for ConfirmDialog {
             })
             .child(
                 div()
-                    .when(cfg!(test), |el| {
-                        el.debug_selector(|| "confirm-dialog-confirm".to_owned())
-                    })
+                    .test_id(|| "confirm-dialog-confirm".to_owned())
                     .child(confirm_btn),
             );
 
@@ -187,9 +184,7 @@ impl RenderOnce for ConfirmDialog {
             .when_some(self.description, |modal, description| {
                 modal.child(
                     div()
-                        .when(cfg!(test), |el| {
-                            el.debug_selector(|| "confirm-dialog-description".to_owned())
-                        })
+                        .test_id(|| "confirm-dialog-description".to_owned())
                         .w_full()
                         .min_w_0()
                         .text_size(LabelSize::Small.pixels())
