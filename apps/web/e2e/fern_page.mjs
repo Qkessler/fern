@@ -206,7 +206,24 @@ export class FernPage {
     const center = [visible.x + visible.width / 2, visible.y + visible.height / 2];
     if (!this.touch) return this.page.mouse.click(...center);
     // A frame can take seconds on a slow machine. Fern then takes a tap for a long press.
-    while ((await this.touchAt(center)) >= FERN_LONG_PRESS_MS) await this.page.waitForTimeout(SETTLE_MS);
+    const hadSheet = await this.showsSheet();
+    while ((await this.touchAt(center)) >= FERN_LONG_PRESS_MS) {
+      await this.page.waitForTimeout(SETTLE_MS);
+      if (!hadSheet && (await this.showsSheet())) await this.closeSheet();
+    }
+  }
+
+  async showsSheet() {
+    return (await this.visibleIds()).includes("bottom-sheet");
+  }
+
+  /** Closes the menu a long press opened, which would take the next tap. */
+  async closeSheet() {
+    const above = [this.page.viewportSize().width / 2, 20];
+    while (await this.showsSheet()) {
+      await this.touchAt(above);
+      await this.page.waitForTimeout(SETTLE_MS);
+    }
   }
 
   /** Touches the screen for an instant, and returns how long that was for the page. */
