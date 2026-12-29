@@ -248,7 +248,22 @@ export class FernPage {
     const touch = (type, touchPoints) => devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
     const pointAt = (step) => [{ x: fromX + ((toX - fromX) * step) / steps, y: fromY + ((toY - fromY) * step) / steps }];
     // Without a wait in between: on a slow machine the finger would seem to rest, and open a menu.
-    await Promise.all([touch("touchStart", pointAt(0)), touch("touchMove", pointAt(1))]);
+    // When a frame takes that long anyway, the finger is taken away and tries again.
+    const start = async () => {
+      await this.page.evaluate(() => {
+        const timeOf = (name) =>
+          new Promise((resolve) => {
+            window.addEventListener(name, () => resolve(performance.now()), { capture: true, once: true });
+          });
+        window.rested = Promise.all([timeOf("pointerdown"), timeOf("pointermove")]).then(([down, moved]) => moved - down);
+      });
+      await Promise.all([touch("touchStart", pointAt(0)), touch("touchMove", pointAt(1))]);
+      return this.page.evaluate(() => window.rested);
+    };
+    while ((await start()) >= FERN_LONG_PRESS_MS) {
+      await touch("touchCancel", []);
+      await this.page.waitForTimeout(SETTLE_MS);
+    }
     for (let step = 2; step <= steps; step += 1) {
       await touch("touchMove", pointAt(step));
       await this.page.waitForTimeout(16);
