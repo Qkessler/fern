@@ -83,6 +83,7 @@ impl Screen<'_> {
         self.touch(position, TouchPhase::Ended);
     }
 
+    #[cfg(not(windows))]
     fn hold(&mut self, selector: &str) {
         let position = self.bounds(selector).unwrap_or_else(|| panic!("{selector} is not shown")).center();
         self.touch(position, TouchPhase::Started);
@@ -192,6 +193,8 @@ fn the_floating_button_adds_a_task_and_a_dismissed_draft_comes_back(cx: &mut Tes
     assert_eq!(screen.store.tasks().unwrap().len(), 3);
 }
 
+/// On Windows the gestures in `desktop_common::touch` make the right click, not GPUI's touch events.
+#[cfg(not(windows))]
 #[gpui::test]
 fn a_long_press_opens_the_task_menu_as_a_sheet(cx: &mut TestAppContext) {
     let mut screen = screen(PHONE, InputMode::Touch, cx);
