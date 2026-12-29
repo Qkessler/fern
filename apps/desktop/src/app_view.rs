@@ -1360,6 +1360,7 @@ impl Render for AppView {
         let root = v_flex()
             .relative()
             .size_full()
+            .child(crate::touch::track_input(window, cx))
             .on_action(cx.listener(Self::dismiss_transient))
             .on_drag_move(cx.listener(Self::move_rail_drag))
             .capture_any_mouse_up(cx.listener(Self::finish_rail_drag_up))

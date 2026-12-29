@@ -168,7 +168,7 @@ impl TodoView {
                     .child(
                         h_flex().id(id).debug_selector(move || id.to_owned())
                             .role(gpui::Role::Button).aria_label(item.label)
-                            .gap_2().w_full().min_w_0().h(px(34.)).px_2().rounded(px(5.)).cursor_pointer()
+                            .gap_2().w_full().min_w_0().h(touch_size(px(34.), cx)).px_2().rounded(px(5.)).cursor_pointer()
                             .when(self.projects.selected == i, |el| el.bg(colors.ghost_element_selected))
                             .hover(|s| s.bg(colors.ghost_element_hover))
                             .on_click(cx.listener(move |this, _, window, cx| this.run_project_command(action, window, cx)))
@@ -210,7 +210,7 @@ impl TodoView {
                 .when(!matches!(notice, Notice::Error), |el| el.child(
                     h_flex().id("tab-undo").debug_selector(|| "tab-undo".to_owned())
                         .role(gpui::Role::Button).aria_label(strings.restore)
-                        .cursor_pointer().rounded(px(5.)).px_2().h(px(28.))
+                        .cursor_pointer().rounded(px(5.)).px_2().h(touch_size(px(28.), cx))
                         .hover(|s| s.bg(theme.colors().ghost_element_hover))
                         .on_click(cx.listener(move |this, _, window, cx| this.undo_tab_notice(notice, window, cx)))
                         .child(Label::new(strings.restore).color(Color::Accent).weight(FontWeight::SEMIBOLD)),

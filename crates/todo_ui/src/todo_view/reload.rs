@@ -441,6 +441,7 @@ impl TodoView {
                 task.is_deleted() == (self.view == View::Trash)
                     && (in_view
                         || !prev_selected_in_view
+                        || self.panes.details_alone()
                         || (task.is_completed()
                             && !task.is_wont_do()
                             && !self.advance_on_filter_completion()
@@ -453,6 +454,9 @@ impl TodoView {
             };
             self.selected = selected.as_ref().map(|t| t.id);
             if self.selected != prev_selected {
+                if prev_selected.is_some() && self.panes.details_alone() {
+                    self.panes.show(Pane::Tasks);
+                }
                 self.selection_anchor = self.selected;
             }
             if let Some(card_id) = self.card {

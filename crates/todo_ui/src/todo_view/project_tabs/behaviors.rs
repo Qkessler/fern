@@ -810,7 +810,7 @@ fn project_tabs_plain_heading_stays_usable_at_small_widths(cx: &mut TestAppConte
     for mode in [TabBarMode::Automatic, TabBarMode::Never, TabBarMode::Always, TabBarMode::Automatic] {
         db.update_preferences(|p| p.tab_bar = mode).unwrap();
         app.update(|_, cx| view.update(cx, |v, cx| v.reload(cx)));
-        for width in [402., 640., 1150.] {
+        for width in [620., 640., 1150.] {
             app.simulate_resize(size(px(width), px(700.)));
             app.run_until_parked();
             let visible = mode == TabBarMode::Always;

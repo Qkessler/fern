@@ -740,7 +740,7 @@ impl TodoView {
                 .id("kanban-empty")
                 .track_focus(&self.list_focus)
                 .flex_1()
-                .child(self.render_empty_state(strings, &theme, px(24.)))
+                .child(self.render_empty_state(strings, &theme, px(24.), cx))
                 .into_any_element();
         }
         let dark = theme.is_dark();
@@ -830,7 +830,7 @@ impl TodoView {
             h_flex()
                 .id(SharedString::from(sub_id))
                 .mt(top_margin)
-                .h(px(28.))
+                .h(touch_size(px(28.), cx))
                 .px(px(4.))
                 .gap(px(5.))
                 .rounded(px(6.))

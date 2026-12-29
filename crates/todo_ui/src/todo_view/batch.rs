@@ -125,8 +125,7 @@ impl TodoView {
         if had_multi {
             self.selected = None;
         }
-        self.select(id, cx);
-        cx.notify();
+        self.open_task(id, cx);
     }
 
     pub(super) fn select_all_visible(&mut self, _: &SelectAllTasks, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,6 +301,7 @@ impl TodoView {
                 .debug_selector(move || id.to_owned())
                 .px_2p5()
                 .py_1()
+                .when(crate::touch::active(cx), |el| el.py(px(12.)))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(if active { theme.colors().accent } else { theme.colors().border })
@@ -533,6 +533,7 @@ impl TodoView {
                                         .debug_selector(move || id.to_owned())
                                         .px_2p5()
                                         .py_1()
+                .when(crate::touch::active(cx), |el| el.py(px(12.)))
                                         .rounded(px(6.))
                                         .border_1()
                                         .border_color(if active { theme.colors().accent } else { theme.colors().border })
@@ -564,6 +565,7 @@ impl TodoView {
                                 .id("batch-list-toggle")
                                 .px_2()
                                 .py_1()
+                .when(crate::touch::active(cx), |el| el.py(px(12.)))
                                 .rounded(px(6.))
                                 .hover(|s| s.bg(theme.colors().element_hover))
                                 .cursor_pointer()
@@ -623,6 +625,7 @@ impl TodoView {
                                     .id("batch-tags-toggle")
                                     .px_2()
                                     .py_1()
+                .when(crate::touch::active(cx), |el| el.py(px(12.)))
                                     .rounded(px(6.))
                                     .hover(|s| s.bg(theme.colors().element_hover))
                                     .cursor_pointer()
@@ -738,6 +741,7 @@ impl TodoView {
                                 .id("batch-delete")
                                 .px_3()
                                 .py_1()
+                .when(crate::touch::active(cx), |el| el.py(px(12.)))
                                 .rounded(px(6.))
                                 .hover(|s| s.bg(theme.status().error.opacity(0.12)))
                                 .cursor_pointer()

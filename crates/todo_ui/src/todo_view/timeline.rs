@@ -868,7 +868,7 @@ impl TodoView {
                 .gap_1()
                 .when(task.kind == Kind::Note, |el| el.child(Icon::new(IconName::FileText).size(IconSize::XSmall)))
                 .child(Label::new(task.title).size(LabelSize::XSmall).truncate())
-                .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_task(id, cx)))
                 .into_any_element()
         };
         let mut items: Vec<AnyElement> = Vec::new();

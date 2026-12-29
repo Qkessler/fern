@@ -332,7 +332,7 @@ impl TodoView {
                 .when(editable && preview, |el| el.child(
                     h_flex().id("project-tab-keep").debug_selector(|| "project-tab-keep".to_owned())
                         .role(gpui::Role::Button).aria_label(strings.project_tabs_keep).tab_index(0)
-                        .flex_none().h(px(24.)).rounded(px(7.)).justify_center().cursor_pointer()
+                        .flex_none().h(touch_size(px(24.), cx)).rounded(px(7.)).justify_center().cursor_pointer()
                         .focus_visible(|s| s.bg(colors.accent.opacity(0.25)))
                         .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -391,7 +391,7 @@ impl TodoView {
         let open = self.projects.menu == Some(menu);
         h_flex().id(id).debug_selector(move || id.to_owned())
             .role(gpui::Role::Button).aria_label(tooltip.clone()).aria_expanded(open).tab_index(0)
-            .relative().w(px(32. + extra)).h(px(32.)).flex_none().justify_center().rounded(px(8.)).cursor_pointer()
+            .relative().w(px(32. + extra)).h(touch_size(px(32.), cx)).flex_none().justify_center().rounded(px(8.)).cursor_pointer()
             .when(menu == Menu::Open, |el| el.aria_keyshortcuts(
                 if cfg!(target_os = "macos") { "Meta+T" } else { "Control+T" },
             ))
@@ -565,7 +565,7 @@ impl TodoView {
         h_flex().id("project-layout-switch").debug_selector(|| "project-layout-switch".to_owned())
             .relative().role(gpui::Role::Button).aria_label(hint.clone()).aria_expanded(open).tab_index(0)
             .flex_none().w(px(if compact { 32. } else { 112. })).justify_center()
-            .h(px(30.)).px(px(6.)).gap_1().rounded(px(8.)).cursor_pointer()
+            .h(touch_size(px(30.), cx)).px(px(6.)).gap_1().rounded(px(8.)).cursor_pointer()
             .bg(colors.background.opacity(0.76)).border_1().border_color(colors.text.opacity(0.075))
             .focus_visible(|s| s.border_color(colors.accent))
             .hover(|s| s.bg(colors.element_hover))

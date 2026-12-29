@@ -105,7 +105,7 @@ impl TodoView {
                     .id(group.clone())
                     .group(group.clone())
                     .when(cfg!(test), |el| el.debug_selector(move || format!("template-{id}")))
-                    .h(px(34.))
+                    .h(touch_size(px(34.), cx))
                     .px_2()
                     .gap_2()
                     .rounded(px(5.))
@@ -569,7 +569,7 @@ impl TodoView {
         if self.is_read_only_view() {
             self.set_view(View::Inbox, cx);
         }
-        if self.kanban.enabled && !self.timeline.enabled {
+        if self.kanban.enabled && !self.timeline.enabled && !self.opens_add_sheet() {
             let strings = i18n::t(cx);
             let columns = self.board_columns(strings, cx);
             if self.kanban.quick_add {
@@ -588,6 +588,10 @@ impl TodoView {
                 self.start_column_add(col_key, target, window, cx);
                 return;
             }
+        }
+        if self.opens_add_sheet() {
+            self.open_add_sheet(window, cx);
+            return;
         }
         window.focus(&self.quick_add.input.focus_handle(cx), cx);
     }

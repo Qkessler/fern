@@ -113,7 +113,7 @@ impl TodoView {
     }
 
     pub(super) fn select_in_current_layout(&mut self, id: Id, cx: &mut Context<Self>) {
-        if self.kanban.enabled && !self.timeline.enabled && self.selected.is_none() {
+        if self.kanban.enabled && !self.timeline.enabled && self.selected.is_none() && self.panes.is_expanded() {
             self.open_card(id, cx);
         } else {
             self.select(id, cx);
@@ -388,6 +388,7 @@ impl TodoView {
     pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.overlays.header_menu_open = false;
         self.list_activity = None;
+        self.show_pane(Pane::Tasks, cx);
         if self.view != view {
             let single = self.single_page_source(&view, cx);
             self.finish_title_edit(true, cx);
@@ -406,6 +407,7 @@ impl TodoView {
     pub fn open_task_in_all(&mut self, id: Id, cx: &mut Context<Self>) {
         self.overlays.header_menu_open = false;
         self.list_activity = None;
+        self.show_pane(Pane::Details, cx);
         if self.view != View::All {
             let single = self.single_page_source(&View::All, cx);
             self.finish_title_edit(true, cx);
@@ -741,7 +743,15 @@ impl TodoView {
     }
 
     pub fn toggle_lists(&mut self, cx: &mut Context<Self>) {
-        self.show_lists = !self.show_lists;
+        if self.panes.is_expanded() {
+            self.show_lists = !self.show_lists;
+        } else if self.lists_shown() {
+            self.show_lists = false;
+            self.panes.show(Pane::Tasks);
+        } else {
+            self.show_lists = true;
+            self.panes.show(Pane::Lists);
+        }
         cx.notify();
     }
 
@@ -875,6 +885,7 @@ impl TodoView {
                 this.invalidate_rows();
                 if removed
                     && this.selected == Some(id)
+                    && !this.panes.details_alone()
                     && !this.tasks.iter().any(|t| t.id == id)
                     && (this.advance_on_filter_completion()
                         || this.store.task(id).ok().flatten().is_none_or(|t| !t.is_completed()))
@@ -1160,7 +1171,7 @@ impl TodoView {
             self.open_card(id, cx);
             self.card_detail.update(cx, |detail, cx| detail.start(what, window, cx));
         } else {
-            self.select(id, cx);
+            self.open_task(id, cx);
             self.detail.update(cx, |detail, cx| detail.start(what, window, cx));
         }
     }

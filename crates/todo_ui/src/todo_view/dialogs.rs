@@ -6,6 +6,10 @@ impl TodoView {
     /// A kanban card: the task with its tags and date, and its subtasks under it.
     /// Opens a board card's details beside it, as the original's board does.
     pub(super) fn open_card(&mut self, id: Id, cx: &mut Context<Self>) {
+        if !self.panes.is_expanded() {
+            self.open_task(id, cx);
+            return;
+        }
         let Ok(Some(task)) = self.store.task(id) else { return };
         let lists = self.lists.clone();
         self.card_detail.update(cx, |detail, cx| {
@@ -476,6 +480,9 @@ impl TodoView {
             cx.notify();
             return true;
         }
+        if self.add_sheet_open() {
+            return self.close_add_sheet(window, cx);
+        }
 
         if self.title_edit.is_some() {
             self.finish_title_edit(false, cx);
@@ -522,7 +529,7 @@ impl TodoView {
             cx.notify();
             return true;
         }
-        false
+        !self.panes.is_expanded() && self.panes.current() == Pane::Details && self.go_back(window, cx)
     }
 
     pub(super) fn start_new_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -649,13 +656,19 @@ impl TodoView {
         cx.notify();
     }
 
-    pub(super) fn render_empty_state(&self, strings: &'static Strings, _theme: &theme::Theme, _px_fallback: Pixels) -> AnyElement {
+    pub(super) fn render_empty_state(&self, strings: &'static Strings, _theme: &theme::Theme, _px_fallback: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let can_add = !self.is_read_only_view() && !matches!(self.view, View::Day(_) | View::Summary);
-        let input = self.quick_add.input.clone();
+        let add_field = self.quick_add.input.focus_handle(cx);
+        let sheet = self.opens_add_sheet().then(|| cx.entity().downgrade());
         let with_cta = |state: EmptyState| -> EmptyState {
             if can_add && (!self.kanban.enabled || self.timeline.enabled) {
                 state.action("empty-add-task", strings.add_task, move |_, window, cx| {
-                    window.focus(&input.focus_handle(cx), cx);
+                    match &sheet {
+                        Some(this) => {
+                            this.update(cx, |this, cx| this.open_add_sheet(window, cx)).ok();
+                        }
+                        None => window.focus(&add_field, cx),
+                    }
                 })
             } else {
                 state
@@ -748,13 +761,20 @@ impl TodoView {
         cx.notify();
     }
 
+    /// A list deleted from the lists leaves them open.
+    fn leave_deleted_view(&mut self, cx: &mut Context<Self>) {
+        let pane = self.panes.current();
+        self.set_view(View::Inbox, cx);
+        self.show_pane(pane, cx);
+    }
+
     pub(super) fn execute_delete_list_promoting(&mut self, id: Id, cx: &mut Context<Self>) {
         self.overlays.confirm_delete = None;
         let result = self.store.delete_list_promoting_children(id, None);
         self.check(result);
         if self.view == View::List(id) {
             crate::data_version::data_changed(cx.entity_id(), cx);
-            self.set_view(View::Inbox, cx);
+            self.leave_deleted_view(cx);
             return;
         }
         crate::data_version::data_changed(cx.entity_id(), cx);
@@ -771,7 +791,7 @@ impl TodoView {
                 self.check(result);
                 if matches!(self.view, View::List(cur) if deleted_subtree.contains(&cur)) {
                     crate::data_version::data_changed(cx.entity_id(), cx);
-                    self.set_view(View::Inbox, cx);
+                    self.leave_deleted_view(cx);
                     return;
                 }
             }
@@ -780,7 +800,7 @@ impl TodoView {
                 self.check(result);
                 if self.view == View::Tag(tag) {
                     crate::data_version::data_changed(cx.entity_id(), cx);
-                    self.set_view(View::Inbox, cx);
+                    self.leave_deleted_view(cx);
                     return;
                 }
             }
@@ -788,7 +808,7 @@ impl TodoView {
                 let result = self.store.delete_filter(id);
                 if self.check(result).is_some() && self.view == View::Filter(id) {
                     crate::data_version::data_changed(cx.entity_id(), cx);
-                    self.set_view(View::Inbox, cx);
+                    self.leave_deleted_view(cx);
                     return;
                 }
             }
@@ -865,7 +885,7 @@ impl TodoView {
         };
         h_flex()
             .id(SharedString::from(format!("group-{section:?}")))
-            .h(px(36.))
+            .h(touch_size(px(36.), cx))
             .rounded(px(6.))
             .cursor_pointer()
             .when(self.view != View::Trash && !self.is_current_view_archived_list(), |el| {
@@ -934,13 +954,14 @@ impl TodoView {
         &self,
         label: String,
         visibility: f32,
+        bottom: Pixels,
         strings: &'static Strings,
         theme: &theme::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
             .absolute()
-            .bottom(px(12. + 12. * visibility))
+            .bottom(bottom + px(12. + 12. * visibility))
             .opacity(visibility)
             .left_0()
             .right_0()
@@ -949,7 +970,7 @@ impl TodoView {
             .child(
                 h_flex()
                     .id("undo-toast")
-                    .h(px(40.))
+                    .h(touch_size(px(40.), cx))
                     .px_4()
                     .gap_4()
                     .rounded(px(8.))

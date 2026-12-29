@@ -107,12 +107,12 @@ fn long_quick_add_keeps_the_caret_inside_both_input_layouts(cx: &mut TestAppCont
             window.focus(&view.quick_add.input.focus_handle(cx), cx);
             cx.notify();
         }));
-        cx.simulate_resize(gpui::size(px(540.), px(480.)));
+        cx.simulate_resize(gpui::size(px(940.), px(480.)));
         let empty_bounds = cx.debug_bounds("quick-add-input").unwrap();
         cx.simulate_input(&title);
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds("quick-add-input").unwrap(), empty_bounds);
-        for width in [540., 340.] {
+        for width in [940., 640.] {
             cx.simulate_resize(gpui::size(px(width), px(480.)));
             let field = cx.debug_bounds("quick-add-input").unwrap();
             let end = title.encode_utf16().count();
@@ -836,7 +836,7 @@ fn switching_views_selects_the_first_visible_row_and_syncs_details(cx: &mut Test
 
     // Narrow window with pop-up detail layout does not cover the list with a modal on view switch.
     cx.update(|_, cx| view.update(cx, |view, cx| view.save_preferences(|p| p.popup_details = true, cx)));
-    cx.simulate_resize(gpui::size(px(900.), px(960.)));
+    cx.simulate_resize(gpui::size(px(1100.), px(960.)));
     cx.run_until_parked();
     click_panel(&format!("lists-item-list-{}", l1.id), cx);
     assert_eq!(detail_state(cx), (None, None, None));
@@ -1070,7 +1070,7 @@ fn folding_groups_respects_batch_selection_and_popup_layout(cx: &mut TestAppCont
         v.clear_multi_selection(cx);
         v.save_preferences(|p| p.popup_details = true, cx);
     }));
-    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.simulate_resize(gpui::size(px(1100.), px(800.)));
     cx.update(|window, cx| view.update(cx, |v, cx| v.select_view(View::All, window, cx)));
     cx.run_until_parked();
     cx.update(|_, cx| view.update(cx, |v, cx| {
@@ -5271,9 +5271,8 @@ fn large_zoom_keeps_selected_task_and_restores_saved_panel_widths(cx: &mut TestA
     cx.run_until_parked();
     cx.update(|_, cx| {
         let v = view.read(cx);
-        assert!(v.uses_popup_details());
+        assert!(!v.uses_popup_details());
         assert_eq!(v.detail.read(cx).task_id(), Some(task.id));
-        assert!(!v.preferences.popup_details);
     });
     let row = cx.debug_bounds(format!("task-row-{}", task.id).leak()).unwrap();
     assert!(row.size.width > px(240.));
@@ -6356,13 +6355,12 @@ fn project_tabs_narrow_pane_preserves_current_tab_and_header_actions(cx: &mut Te
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut v = TodoView::new(store, window, cx);
-        v.toggle_lists(cx);
         v.set_view(View::List(current), cx);
         v
     });
     for code in ["en", "ru", "de"] {
         cx.update(|_, cx| cx.set_global(i18n::CurrentLocale(i18n::Locale::from_code(code).unwrap())));
-        cx.simulate_resize(gpui::size(px(402.), px(660.)));
+        cx.simulate_resize(gpui::size(px(640.), px(660.)));
         cx.run_until_parked();
         let tab = cx.debug_bounds(format!("project-tab-{current}").leak()).unwrap();
         let strip = cx.debug_bounds("project-tabs").expect("tab strip");
@@ -6371,11 +6369,11 @@ fn project_tabs_narrow_pane_preserves_current_tab_and_header_actions(cx: &mut Te
         let sort = cx.debug_bounds("task-sort-menu-trigger").unwrap();
         let actions = cx.debug_bounds("todo-header-more").unwrap();
         assert!(tab.size.width >= px(70.) && tab.right() <= more.left(), "{code}: {tab:?}, {more:?}");
-        assert!(more.right() <= sort.left() && sort.right() <= actions.left() && actions.right() <= px(402.));
+        assert!(more.right() <= sort.left() && sort.right() <= actions.left() && actions.right() <= px(640.));
         cx.simulate_click(more.center(), Modifiers::default());
         cx.run_until_parked();
         let menu = cx.debug_bounds("project-switcher").unwrap();
-        assert!(menu.left() >= px(0.) && menu.right() <= px(402.) && menu.bottom() <= px(660.));
+        assert!(menu.left() >= px(0.) && menu.right() <= px(640.) && menu.bottom() <= px(660.));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(view.read(cx).view, View::List(current)));

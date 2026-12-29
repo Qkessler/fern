@@ -67,7 +67,7 @@ fn input_error(error: InputError, strings: &Strings) -> &'static str {
 }
 fn input_field(input: Entity<TextInput>, cx: &App) -> impl IntoElement {
     h_flex()
-        .h(px(30.))
+        .h(touch_size(px(30.), cx))
         .min_w_0()
         .px_2()
         .rounded(px(6.))
@@ -393,7 +393,7 @@ impl TodoView {
                 let horizon_badge = crate::task_rows::horizon_badge(task, today, strings);
                 body = body.child(
                     h_flex()
-                        .h(px(34.))
+                        .h(touch_size(px(34.), cx))
                         .pl_4()
                         .gap_2()
                         .border_b_1()
@@ -872,7 +872,7 @@ impl TodoView {
                     .child(
                         div()
                             .id(id("remove"))
-                            .min_h(px(28.))
+                            .min_h(touch_size(px(28.), cx))
                             .px_2()
                             .py_1()
                             .flex()

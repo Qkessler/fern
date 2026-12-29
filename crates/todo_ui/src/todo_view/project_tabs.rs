@@ -876,7 +876,7 @@ impl TodoView {
                         let label = format!("{} · {}", strings.new_project, nav.input.read(cx).text().trim());
                         el.flex().items_center().child(
                             h_flex().id("create-from-tab").debug_selector(|| "create-from-tab".to_owned())
-                                .w_full().min_w_0().h(px(36.)).px_2().gap_2().rounded(px(6.))
+                                .w_full().min_w_0().h(touch_size(px(36.), cx)).px_2().gap_2().rounded(px(6.))
                                 .role(gpui::Role::Button).aria_label(label.clone()).cursor_pointer()
                                 .bg(theme.colors().element_selected)
                                 .hover(|s| s.bg(theme.colors().ghost_element_hover))

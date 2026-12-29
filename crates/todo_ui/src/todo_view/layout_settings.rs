@@ -293,7 +293,7 @@ impl TodoView {
 
     /// The widest the details may be in a view `view_width` wide, leaving the task list its room.
     pub(super) fn max_detail_width(&self, view_width: f32) -> f32 {
-        let lists = if self.show_lists { self.lists_width } else { 0. };
+        let lists = if self.lists_shown() { self.lists_width } else { 0. };
         view_width - lists - LIST_MIN_WIDTH
     }
 
