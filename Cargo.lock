@@ -1451,12 +1451,16 @@ dependencies = [
  "fern_server",
  "futures",
  "gpui",
+ "js-sys",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tiny_http",
  "ureq",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
