@@ -7,6 +7,8 @@ const SCREENSHOT_MS = 90_000;
 const SYNC_MS = 60_000;
 const MIN_COLORS = 16;
 const LONG_PRESS_MS = 800;
+const FERN_LONG_PRESS_MS = 500;
+const SETTLE_MS = 500;
 
 /** Fern in one browser page. Targets are found by the ids given to `ui::TestId::test_id`. */
 export class FernPage {
@@ -191,7 +193,30 @@ export class FernPage {
     await this.page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
     const { visible } = await this.element(id);
     const center = [visible.x + visible.width / 2, visible.y + visible.height / 2];
-    await (this.touch ? this.page.touchscreen.tap(...center) : this.page.mouse.click(...center));
+    if (!this.touch) return this.page.mouse.click(...center);
+    // A frame can take seconds on a slow machine. Fern then takes a tap for a long press.
+    while ((await this.touchAt(center)) >= FERN_LONG_PRESS_MS) await this.page.waitForTimeout(SETTLE_MS);
+  }
+
+  /** Touches the screen for an instant, and returns how long that was for the page. */
+  async touchAt([x, y]) {
+    await this.page.evaluate(() => {
+      const times = [];
+      window.touched = new Promise((resolve) => {
+        for (const name of ["pointerdown", "pointerup", "pointercancel"]) {
+          window.addEventListener(name, () => {
+            times.push(performance.now());
+            if (times.length === 2) resolve(times[1] - times[0]);
+          }, { capture: true, once: true });
+        }
+      });
+    });
+    const devtools = await this.page.context().newCDPSession(this.page);
+    const touch = (type, touchPoints) => devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await Promise.all([touch("touchStart", [{ x, y }]), touch("touchEnd", [])]);
+    await devtools.detach();
+    // The tap may have reloaded the page.
+    return this.page.evaluate(() => window.touched).catch(() => 0);
   }
 
   /** Holds a finger on the element, or right-clicks it, to open its menu. */

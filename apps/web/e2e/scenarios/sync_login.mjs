@@ -18,7 +18,7 @@ export async function run({ fern, screenshot, server }) {
   await screenshot();
 
   await server.renewLogin();
-  await Promise.all([fern.page.waitForEvent("load"), fern.tap("sync-action")]);
+  await Promise.all([fern.page.waitForEvent("load", { timeout: 60_000 }), fern.tap("sync-action")]);
   await fern.waitUntilStarted();
   await fern.waitUntilSynced();
   assert.ok(await syncAndFind(whileLoggedOut));
