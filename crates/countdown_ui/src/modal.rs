@@ -5,7 +5,7 @@ use fern_core::countdown::{DatePart, ShowInList, days_in_month, with_date_part};
 use fern_core::{CountdownKind, DateFormat, Frequency, Id, Recurrence};
 use gpui::{Entity, Focusable as _, FontWeight, ScrollHandle, Subscription};
 use ui::prelude::*;
-use ui::{Button, ButtonVariant, Modal, Placement, PopoverAttachment, popover};
+use ui::{BottomSheet, Button, ButtonVariant, Modal, Placement, popover};
 
 use desktop_common::data_version::{DataScope, data_changed_scoped};
 use desktop_common::paths::attachments_dir;
@@ -13,9 +13,11 @@ use desktop_common::text_input::{Cancelled, Changed, Mode, Submitted, TextInput}
 use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n::{self as i18n, Strings};
 
+use crate::compact::{is_touch, named, over_window, under_field};
 use crate::{CountdownView, Filter, PendingFocus, kind_icon, kind_label};
 
 const LABEL_WIDTH: Pixels = px(114.);
+pub(crate) const DATE_OPTION_HEIGHT: Pixels = px(34.);
 
 /// The "new countdown" popover's state.
 pub(crate) struct Draft {
@@ -45,6 +47,21 @@ pub(crate) struct Draft {
     pub(crate) count_up: bool,
     /// The card's picture: the saved one's name, or a new file picked, or nothing.
     background: Option<String>,
+    new_background: Option<PathBuf>,
+    /// What the dialog opened with.
+    initial: Option<DraftValues>,
+}
+
+/// All that saving a draft would store.
+#[derive(Debug, PartialEq)]
+struct DraftValues {
+    texts: [String; 4],
+    kind: CountdownKind,
+    look: [Option<String>; 3],
+    repeat: Option<Recurrence>,
+    reminders: (Vec<u32>, Vec<(u32, chrono::NaiveTime)>),
+    show_in_list: ShowInList,
+    switches: [bool; 4],
     new_background: Option<PathBuf>,
 }
 
@@ -186,6 +203,28 @@ impl Draft {
         Some(date)
     }
 
+    fn values(&self, cx: &App) -> DraftValues {
+        let [year, month, day] = &self.date_inputs.fields;
+        DraftValues {
+            texts: [&self.name, year, month, day].map(|input| input.read(cx).text().to_owned()),
+            kind: self.kind,
+            look: [self.icon.clone(), self.color.clone(), self.background.clone()],
+            repeat: self.repeat.clone(),
+            reminders: (self.reminders.clone(), self.custom_reminders.clone()),
+            show_in_list: self.show_in_list,
+            switches: [self.show_age, self.constant_reminder, self.plus_one_day, self.count_up],
+            new_background: self.new_background.clone(),
+        }
+    }
+
+    fn remember_values(&mut self, cx: &App) {
+        self.initial = Some(self.values(cx));
+    }
+
+    pub(crate) fn is_changed(&self, cx: &App) -> bool {
+        self.initial.as_ref().is_some_and(|initial| *initial != self.values(cx))
+    }
+
     pub(crate) fn date_in_popover(&self) -> bool {
         matches!(self.kind, CountdownKind::Birthday | CountdownKind::Holiday)
     }
@@ -199,9 +238,9 @@ impl Draft {
     }
 }
 
-fn render_form_row(label: &'static str, content: AnyElement) -> impl IntoElement {
+fn render_form_row(label: &'static str, content: AnyElement, cx: &App) -> impl IntoElement {
     h_flex()
-        .min_h(px(32.))
+        .min_h(touch_size(px(32.), cx))
         .gap_2()
         .child(div().w(LABEL_WIDTH).flex_none().child(Label::new(label)))
         .child(div().flex_1().min_w_0().child(content))
@@ -238,8 +277,8 @@ impl CountdownView {
                     Some(DraftRow::DatePart(_)) => draft.close_date_part(),
                     _ => {
                         draft.open = None;
-                        this.pending_focus = None;
-                        window.focus(&draft.name.focus_handle(cx), cx);
+                        this.pending_focus = Some(PendingFocus::DraftName);
+                        this.apply_pending_focus(window, cx);
                     }
                 }
                 cx.notify();
@@ -268,21 +307,20 @@ impl CountdownView {
         true
     }
 
-    pub(crate) fn open_date_part(draft: &mut Draft, field: DateField) {
+    pub(crate) fn open_date_part(draft: &mut Draft, field: DateField, cx: &App) {
         draft.open = Some(DraftRow::DatePart(field));
         let options = field.options(draft.date);
         let value = field.value(draft.date);
         let selected = value.clamp(*options.start(), *options.end()) - *options.start()
             + i32::from(value > *options.end());
-        draft.date_inputs.scroll.set_offset(gpui::point(px(0.), px(0.)));
-        draft
-            .date_inputs
-            .scroll
-            .scroll_to_top_of_item(selected.saturating_sub(3).max(0) as usize);
+        // The list was never laid out before it opens, so the handle can't scroll to an item yet.
+        let above = selected.saturating_sub(3).max(0) as f32 * touch_size(DATE_OPTION_HEIGHT, cx);
+        draft.date_inputs.scroll.set_offset(gpui::point(px(0.), -above));
     }
 
     pub(crate) fn close_draft(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.draft = None;
+        self.confirm_discard = false;
         if let Some(window) = window {
             self.pending_focus = None;
             window.focus(&self.focus_handle, cx);
@@ -293,6 +331,19 @@ impl CountdownView {
     }
 
     pub fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_draft(window, cx);
+        self.focus_draft_name(window, cx);
+    }
+
+    fn focus_draft_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft.as_ref() else { return };
+        window.focus(&draft.name.focus_handle(cx), cx);
+        if is_touch(cx) {
+            desktop_common::touch_keyboard::request(window, cx);
+        }
+    }
+
+    fn start_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let strings = i18n::t(cx);
         let name = cx.new(|cx| TextInput::new(Mode::SingleLine, strings.countdown_name, cx));
         cx.subscribe_in(&name, window, |this, _, _: &Submitted, window, cx| {
@@ -309,11 +360,10 @@ impl CountdownView {
                 cx.notify();
                 return;
             }
-            this.close_draft(Some(window), cx);
+            this.leave_draft(window, cx);
         })
         .detach();
         self.pending_focus = None;
-        window.focus(&name.focus_handle(cx), cx);
         let today = Local::now().date_naive();
         let kind = match self.filter {
             Filter::Kind(kind) => kind,
@@ -340,7 +390,9 @@ impl CountdownView {
             count_up: false,
             background: None,
             new_background: None,
+            initial: None,
         });
+        self.remember_draft(cx);
         cx.notify();
     }
 
@@ -355,7 +407,14 @@ impl CountdownView {
                 draft.repeat = Some(Recurrence::new(Frequency::Yearly, 1));
             }
         }
+        self.remember_draft(cx);
         cx.notify();
+    }
+
+    fn remember_draft(&mut self, cx: &App) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.remember_values(cx);
+        }
     }
 
     /// "Edit" in a card's "…" menu: the countdown's popover, filled in.
@@ -367,7 +426,12 @@ impl CountdownView {
             return;
         };
         self.card_menu = None;
-        self.start_new(window, cx);
+        self.start_draft(window, cx);
+        if is_touch(cx) {
+            window.focus(&self.focus_handle, cx);
+        } else {
+            self.focus_draft_name(window, cx);
+        }
         if let Some(draft) = self.draft.as_mut() {
             draft.name.update(cx, |input, cx| input.set_text(countdown.name.clone(), cx));
             draft.kind = countdown.kind;
@@ -385,6 +449,7 @@ impl CountdownView {
             draft.background = countdown.background.clone();
             draft.editing = Some(id);
         }
+        self.remember_draft(cx);
         cx.notify();
     }
 
@@ -421,8 +486,8 @@ impl CountdownView {
     pub(crate) fn close_custom_reminder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.draft.as_mut() {
             draft.custom = None;
-            self.pending_focus = None;
-            window.focus(&draft.name.focus_handle(cx), cx);
+            self.pending_focus = Some(PendingFocus::DraftName);
+            self.apply_pending_focus(window, cx);
         }
         cx.notify();
     }
@@ -453,6 +518,9 @@ impl CountdownView {
         }
         self.pending_focus = None;
         window.focus(&count.focus_handle(cx), cx);
+        if is_touch(cx) {
+            desktop_common::touch_keyboard::request(window, cx);
+        }
         if let Some(draft) = self.draft.as_mut() {
             draft.custom = Some(CustomReminder {
                 weeks: false,
@@ -580,17 +648,22 @@ impl CountdownView {
         let (show_text, show_menu) = self.render_show_menu(draft.show_in_list, cx);
         let icon_menu = self.render_icon_menu(draft, cx);
 
-        let date_row = render_form_row(
-            strings.filter_date,
-            self.render_date_editor(draft, window, cx).into_any_element(),
-        );
+        let date_editor = self.render_date_editor(draft, window, cx).into_any_element();
+        // Beside its label a phone has no room for a day, a month and a year that a finger can hit.
+        let date_row = if self.uses_sheets(cx) && !draft.date_in_popover() {
+            v_flex().gap_1().child(Label::new(strings.filter_date)).child(date_editor).into_any_element()
+        } else {
+            render_form_row(strings.filter_date, date_editor, cx).into_any_element()
+        };
         let reminder_row = render_form_row(
             strings.reminder,
             self.render_draft_dropdown(DraftRow::Reminder, open, reminder_text, reminder_menu, cx),
+            cx,
         );
         let repeat_row = render_form_row(
             strings.repeat,
             self.render_draft_dropdown(DraftRow::Repeat, open, repeat_text, repeat_menu, cx),
+            cx,
         );
         // As in the original, a birthday has Counting Mode where the others have Day Calculation Mode.
         // A holiday has neither, as in the original.
@@ -604,16 +677,19 @@ impl CountdownView {
                     counting_menu,
                     cx,
                 ),
+                cx,
             )),
             CountdownKind::Holiday => None,
             _ => Some(render_form_row(
                 strings.countdown_calc_mode,
                 self.render_draft_dropdown(DraftRow::CalcMode, open, calc_text, calc_menu, cx),
+                cx,
             )),
         };
         let show_row = render_form_row(
             strings.countdown_show,
             self.render_draft_dropdown(DraftRow::Show, open, show_text, show_menu, cx),
+            cx,
         );
         let type_row = render_form_row(
             strings.filter_type,
@@ -624,6 +700,7 @@ impl CountdownView {
                 type_menu,
                 cx,
             ),
+            cx,
         );
 
         let icon_open = open == Some(DraftRow::Icon);
@@ -632,7 +709,8 @@ impl CountdownView {
             .child(
                 div()
                     .id("countdown-icon")
-                    .size(px(35.))
+                    .test_id(|| "countdown-icon".to_owned())
+                    .size(touch_size(px(35.), cx))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -654,18 +732,68 @@ impl CountdownView {
                     })),
             )
             .when(icon_open, |el| {
-                el.child(PopoverAttachment::new(
-                    Placement::BelowLeft,
-                    popover(cx)
-                        .w(px(300.))
-                        .p_3()
-                        .on_mouse_down_out(self.draft_listener(cx, |d| d.open = None))
-                        .child(icon_menu),
-                ))
+                let menu = popover(cx)
+                    .w(px(if is_touch(cx) { 344. } else { 300. }))
+                    .p_3()
+                    .on_mouse_down_out(self.draft_listener(cx, |d| d.open = None))
+                    .child(icon_menu);
+                el.child(under_field(Placement::BelowLeft, menu, cx))
             });
 
         let show_age = draft.show_age;
         let presets = (open == Some(DraftRow::Presets)).then(|| self.render_presets_popover(kind, cx));
+
+        // The card's picture: the file's name with "×" to take it off, or the chooser. A browser has no
+        // place to keep it.
+        let background_row = (!cfg!(target_family = "wasm")).then(|| {
+            render_form_row(
+                    strings.countdown_background,
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("countdown-background")
+                                .flex_1()
+                                .min_w_0()
+                                .h(touch_size(px(32.), cx))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(theme.colors().border)
+                                .cursor_pointer()
+                                .child(
+                                    Label::new(
+                                        draft
+                                            .background
+                                            .clone()
+                                            .unwrap_or_else(|| strings.countdown_choose_image.to_owned()),
+                                    )
+                                    .truncate_with_tooltip("countdown-background-name")
+                                    .color(if draft.background.is_some() {
+                                        Color::Default
+                                    } else {
+                                        Color::Muted
+                                    }),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_background(cx))),
+                        )
+                        .when(draft.background.is_some(), |el| {
+                            el.child(
+                                IconButton::new("countdown-background-clear", IconName::X)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text(strings.clear))
+                                    .on_click(self.draft_listener(cx, |d| {
+                                        d.background = None;
+                                        d.new_background = None;
+                                    })),
+                            )
+                        })
+                        .into_any_element(),
+                    cx,
+                )
+        });
 
         let fields = v_flex()
             .gap_2()
@@ -675,59 +803,15 @@ impl CountdownView {
             .child(type_row)
             .children(calc_row)
             .child(show_row)
-            // The card's picture: the file's name with "×" to take it off, or the chooser.
-            .child(render_form_row(
-                strings.countdown_background,
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("countdown-background")
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(32.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.colors().border)
-                            .cursor_pointer()
-                            .child(
-                                Label::new(
-                                    draft
-                                        .background
-                                        .clone()
-                                        .unwrap_or_else(|| strings.countdown_choose_image.to_owned()),
-                                )
-                                .truncate_with_tooltip("countdown-background-name")
-                                .color(if draft.background.is_some() {
-                                    Color::Default
-                                } else {
-                                    Color::Muted
-                                }),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_background(cx))),
-                    )
-                    .when(draft.background.is_some(), |el| {
-                        el.child(
-                            IconButton::new("countdown-background-clear", IconName::X)
-                                .icon_color(Color::Muted)
-                                .tooltip(Tooltip::text(strings.clear))
-                                .on_click(self.draft_listener(cx, |d| {
-                                    d.background = None;
-                                    d.new_background = None;
-                                })),
-                        )
-                    })
-                    .into_any_element(),
-            ))
+            .children(background_row)
             .child(div().mt_1().h(px(1.)).bg(theme.colors().border))
             // The original's "Show Age", for a birthday.
             .when(kind == CountdownKind::Birthday, |el| {
                 el.child(
                     h_flex()
                         .id("countdown-show-age")
+                        .test_id(|| "countdown-show-age".to_owned())
+                        .h(touch_size(px(20.), cx))
                         .gap_2()
                         .cursor_pointer()
                         .child(Switch::new().toggle_state(show_age))
@@ -736,7 +820,81 @@ impl CountdownView {
                 )
             });
 
-        Modal::new("countdown-modal")
+        let title = if draft.editing.is_some() { strings.countdown_edit } else { strings.countdown_new };
+        let close = IconButton::new("countdown-x", IconName::X)
+            .icon_color(Color::Muted)
+            .tooltip(Tooltip::text(strings.close))
+            .on_click(cx.listener(|this, _, window, cx| this.leave_draft(window, cx)));
+        let save = named(
+            "countdown-save",
+            Button::new("countdown-save", strings.save).variant(ButtonVariant::Primary).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.save_draft(cx);
+                    this.apply_pending_focus(window, cx);
+                },
+            )),
+        )
+        .flex_none();
+        // The original's bookmark: ready-made entries to start from, for the kinds that have them.
+        let has_presets = !fern_core::countdown::presets(kind).is_empty();
+        let presets_button = has_presets.then(|| {
+            div()
+                .relative()
+                .child(named(
+                    "countdown-presets",
+                    IconButton::new("countdown-presets", IconName::Bookmark)
+                        .icon_color(Color::Muted)
+                        .tooltip(Tooltip::text(strings.templates))
+                        .on_click(self.draft_listener(cx, |d| {
+                            d.open = if d.open == Some(DraftRow::Presets) { None } else { Some(DraftRow::Presets) };
+                        })),
+                ))
+                .children(presets)
+        });
+        let name = h_flex()
+            .id("countdown-name")
+            .test_id(|| "countdown-name".to_owned())
+            .flex_1()
+            .min_w_0()
+            .h(touch_size(px(32.), cx))
+            .pl_3()
+            .pr_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.colors().border)
+            .child(div().flex_1().min_w_0().child(draft.name.clone()))
+            .children(presets_button)
+            .when(is_touch(cx), |el| {
+                el.on_click(cx.listener(|this, _, window, cx| {
+                    if this.draft.as_ref().is_some_and(|draft| draft.open.is_none()) {
+                        this.focus_draft_name(window, cx);
+                    }
+                }))
+            });
+
+        if self.uses_sheets(cx) {
+            let title = div().flex_1().min_w_0().child(Label::new(title).weight(FontWeight::SEMIBOLD).truncate());
+            // The keyboard leaves no room below the fields, so the form is saved from its top.
+            let header = h_flex().flex_none().gap_1().child(named("countdown-close", close)).child(title).child(save);
+            let body = v_scroll("countdown-fields", div().id("countdown-fields-scroll").pb_2().pr_3().child(fields)).compact();
+            let content = v_flex()
+                .test_id(|| "countdown-form".to_owned())
+                .max_h(BottomSheet::content_height(window))
+                .px_1()
+                .gap_3()
+                .child(header)
+                .child(h_flex().flex_none().gap_3().child(icon).child(name))
+                .child(body);
+            let view = cx.entity().downgrade();
+            return BottomSheet::new("countdown-sheet", content)
+                .priority(0)
+                .on_dismiss(move |window, cx| {
+                    view.update(cx, |this, cx| this.leave_draft(window, cx)).ok();
+                })
+                .into_any_element();
+        }
+
+        let dialog = Modal::new("countdown-modal")
             .width(px(464.))
             .max_height(px(640.))
             .padding(px(16.))
@@ -744,62 +902,11 @@ impl CountdownView {
             .child(
                 h_flex()
                     .flex_none()
-                    .child(
-                        div().flex_1().child(
-                            Label::new(if draft.editing.is_some() {
-                                strings.countdown_edit
-                            } else {
-                                strings.countdown_new
-                            })
-                            .weight(FontWeight::BOLD),
-                        ),
-                    )
-                    .child(
-                        IconButton::new("countdown-x", IconName::X)
-                            .icon_color(Color::Muted)
-                            .tooltip(Tooltip::text(strings.close))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_draft(Some(window), cx);
-                            })),
-                    ),
+                    .child(div().flex_1().child(Label::new(title).weight(FontWeight::BOLD)))
+                    .child(named("countdown-close", close)),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .child(div().w(LABEL_WIDTH).flex_none().child(icon))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .h(px(32.))
-                            .pl_3()
-                            .pr_1()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.colors().border)
-                            .child(div().flex_1().min_w_0().child(draft.name.clone()))
-                            // The original's bookmark: ready-made entries to start from, for the
-                            // kinds that have them.
-                            .when(!fern_core::countdown::presets(kind).is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .relative()
-                                        .child(
-                                            IconButton::new("countdown-presets", IconName::Bookmark)
-                                                .icon_color(Color::Muted)
-                                                .tooltip(Tooltip::text(strings.templates))
-                                                .on_click(self.draft_listener(cx, |d| {
-                                                    d.open = if d.open == Some(DraftRow::Presets) {
-                                                        None
-                                                    } else {
-                                                        Some(DraftRow::Presets)
-                                                    };
-                                                })),
-                                        )
-                                        .children(presets),
-                                )
-                            }),
-                    ),
+                h_flex().flex_none().gap_2().child(div().w(LABEL_WIDTH).flex_none().child(icon)).child(name),
             )
             .scrollable_body(fields)
             .child(
@@ -811,23 +918,14 @@ impl CountdownView {
                     .child(
                         Button::new("countdown-cancel", strings.cancel)
                             .variant(ButtonVariant::Secondary)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_draft(Some(window), cx);
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.leave_draft(window, cx))),
                     )
-                    .child(
-                        div()
-                            .debug_selector(|| "countdown-save".to_owned())
-                            .child(
-                                Button::new("countdown-save", strings.save)
-                                    .variant(ButtonVariant::Primary)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.save_draft(cx);
-                                        this.apply_pending_focus(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .into_any_element()
+                    .child(save),
+            );
+        if is_touch(cx) || self.compact {
+            over_window(dialog, 0, window).into_any_element()
+        } else {
+            dialog.into_any_element()
+        }
     }
 }

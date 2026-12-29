@@ -11,8 +11,9 @@ use desktop_common::text_input::TextInput;
 use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n as i18n;
 
-use crate::modal::{CustomReminder, DateField, Draft, DraftRow};
-use crate::{CountdownView, format_date, kind_icon, kind_label};
+use crate::compact::{is_touch, named, under_field};
+use crate::modal::{DATE_OPTION_HEIGHT, CustomReminder, DateField, Draft, DraftRow};
+use crate::{CountdownView, PendingFocus, format_date, kind_icon, kind_label};
 
 /// Emoji offered for countdowns; the original's illustrated icon set is its own artwork.
 const COUNTDOWN_EMOJI: [&str; 14] = [
@@ -33,6 +34,13 @@ fn draft_choice(id: SharedString, label: &'static str, on: bool) -> ListItem {
 }
 
 impl CountdownView {
+    /// After its dropdown was used. A finger that chose from the list doesn't want the keyboard.
+    fn focus_date_field(&self, field: DateField, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = self.draft.as_ref().filter(|_| !is_touch(cx)) {
+            window.focus(&draft.date_inputs.fields[field as usize].focus_handle(cx), cx);
+        }
+    }
+
     fn render_date_options(&self, draft: &Draft, field: DateField, cx: &Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let options = field.options(draft.date);
@@ -43,7 +51,7 @@ impl CountdownView {
             ("countdown-date-options-scroll", field as usize),
             v_flex()
                 .id(("countdown-date-options", field as usize))
-                .debug_selector(|| "countdown-date-options".to_owned())
+                .test_id(|| "countdown-date-options".to_owned())
                 .children(earlier.into_iter().chain(options).chain(later).enumerate().map(|(i, value)| {
                     let on = value == selected;
                     let label = if field == DateField::Month {
@@ -52,7 +60,7 @@ impl CountdownView {
                         value.to_string()
                     };
                     ListItem::new((field.id(), i))
-                        .height(px(34.))
+                        .height(DATE_OPTION_HEIGHT)
                         .child(Label::new(label).color(if on { Color::Accent } else { Color::Default }))
                         .when(on, |item| {
                             item.end_slot(
@@ -65,7 +73,7 @@ impl CountdownView {
                             if let Some(draft) = this.draft.as_mut() {
                                 draft.set_date(field.with_value(draft.date, value), cx);
                                 draft.close_date_part();
-                                window.focus(&draft.date_inputs.fields[field as usize].focus_handle(cx), cx);
+                                this.focus_date_field(field, window, cx);
                                 cx.notify();
                             }
                         }))
@@ -105,8 +113,8 @@ impl CountdownView {
                 .child(
                     h_flex()
                         .id(field.id())
-                        .debug_selector(move || field.id().to_owned())
-                        .h(px(32.))
+                        .test_id(move || field.id().to_owned())
+                        .h(touch_size(px(32.), cx))
                         .pl_2()
                         .pr_1()
                         .rounded(px(6.))
@@ -115,7 +123,7 @@ impl CountdownView {
                         .child(div().flex_1().min_w_0().child(input.clone()))
                         .child(
                             div()
-                                .debug_selector(move || format!("{}-toggle", field.id()))
+                                .test_id(move || format!("{}-toggle", field.id()))
                                 .child(
                                     IconButton::new(
                                         ("countdown-date-options-toggle", field as usize),
@@ -130,12 +138,9 @@ impl CountdownView {
                                             if is_open {
                                                 draft.close_date_part();
                                             } else {
-                                                Self::open_date_part(draft, field);
+                                                Self::open_date_part(draft, field, cx);
                                             }
-                                            window.focus(
-                                                &draft.date_inputs.fields[field as usize].focus_handle(cx),
-                                                cx,
-                                            );
+                                            this.focus_date_field(field, window, cx);
                                             cx.notify();
                                         }
                                     })),
@@ -143,7 +148,7 @@ impl CountdownView {
                         ),
                 )
                 .when(is_open && !in_popover, |el| {
-                    el.child(PopoverAttachment::new(
+                    el.child(under_field(
                         Placement::BelowLeft,
                         popover(cx)
                             .w(px(110.))
@@ -156,6 +161,7 @@ impl CountdownView {
                                 }
                             }))
                             .child(self.render_date_options(draft, field, cx)),
+                        cx,
                     ))
                 })
         }));
@@ -180,8 +186,8 @@ impl CountdownView {
             .child(
                 h_flex()
                     .id("countdown-date-popup-trigger")
-                    .debug_selector(|| "countdown-date-popup-trigger".to_owned())
-                    .h(px(32.))
+                    .test_id(|| "countdown-date-popup-trigger".to_owned())
+                    .h(touch_size(px(32.), cx))
                     .px_3()
                     .rounded(px(6.))
                     .border_1()
@@ -196,22 +202,22 @@ impl CountdownView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(draft) = this.draft.as_mut() {
                             draft.open = (!open).then_some(DraftRow::Date);
-                            let target = if open {
-                                draft.name.focus_handle(cx)
+                            if open || is_touch(cx) {
+                                this.pending_focus = Some(PendingFocus::DraftName);
+                                this.apply_pending_focus(window, cx);
                             } else {
                                 let field = DateField::ordered(i18n::t(cx), cx)[0];
-                                draft.date_inputs.fields[field as usize].focus_handle(cx)
-                            };
-                            window.focus(&target, cx);
+                                window.focus(&draft.date_inputs.fields[field as usize].focus_handle(cx), cx);
+                            }
                             cx.notify();
                         }
                     })),
             )
             .when(open, |el| {
-                el.child(PopoverAttachment::new(
+                el.child(under_field(
                     Placement::BelowLeft,
                     popover(cx)
-                        .w(px(294.))
+                        .w(px(if is_touch(cx) { 344. } else { 294. }))
                         .p_2()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             if let Some(draft) = this.draft.as_mut()
@@ -220,11 +226,13 @@ impl CountdownView {
                                 let Some(date) = draft.date_from_fields(cx) else { return };
                                 draft.set_date(date, cx);
                                 draft.open = None;
-                                window.focus(&draft.name.focus_handle(cx), cx);
+                                this.pending_focus = Some(PendingFocus::DraftName);
+                                this.apply_pending_focus(window, cx);
                                 cx.notify();
                             }
                         }))
                         .child(self.render_date_fields(draft, window, cx)),
+                    cx,
                 ))
             })
     }
@@ -246,15 +254,15 @@ impl CountdownView {
             .to_owned();
         let menu = v_flex()
             .children(repeats.into_iter().map(|(frequency, label)| {
-                draft_choice(
-                    SharedString::from(format!("countdown-repeat-{label}")),
-                    label,
-                    current == frequency,
+                let name = frequency.map_or("Never".to_owned(), |frequency| format!("{frequency:?}"));
+                let id = SharedString::from(format!("countdown-repeat-{name}"));
+                named(
+                    id.clone(),
+                    draft_choice(id, label, current == frequency).on_click(self.draft_listener(cx, move |d| {
+                        d.repeat = frequency.map(|f| Recurrence::new(f, 1));
+                        d.open = None;
+                    })),
                 )
-                .on_click(self.draft_listener(cx, move |d| {
-                    d.repeat = frequency.map(|f| Recurrence::new(f, 1));
-                    d.open = None;
-                }))
             }))
             .into_any_element();
         (repeat_text, menu)
@@ -271,16 +279,14 @@ impl CountdownView {
                     CountdownKind::Holiday,
                 ]
                 .map(|option| {
-                    draft_choice(
-                        SharedString::from(format!("countdown-kind-{}", option.as_str())),
-                        kind_label(option, strings),
-                        option == kind,
-                    )
-                    .start_slot(Icon::new(kind_icon(option)).color(Color::Muted))
-                    .on_click(self.draft_listener(cx, move |d| {
-                        d.kind = option;
-                        d.open = None;
-                    }))
+                    let id = SharedString::from(format!("countdown-kind-{}", option.as_str()));
+                    let choice = draft_choice(id.clone(), kind_label(option, strings), option == kind)
+                        .start_slot(Icon::new(kind_icon(option)).color(Color::Muted))
+                        .on_click(self.draft_listener(cx, move |d| {
+                            d.kind = option;
+                            d.open = None;
+                        }));
+                    named(id, choice)
                 }),
             )
             .into_any_element()
@@ -295,7 +301,7 @@ impl CountdownView {
         let field = |input: Entity<TextInput>| {
             h_flex()
                 .w(px(100.))
-                .h(px(30.))
+                .h(touch_size(px(30.), cx))
                 .px_2()
                 .rounded(px(6.))
                 .bg(theme.colors().element_hover)
@@ -457,7 +463,7 @@ impl CountdownView {
             .child(
                 h_flex()
                     .id("countdown-constant")
-                    .h(px(34.))
+                    .h(touch_size(px(34.), cx))
                     .px_2()
                     .cursor_pointer()
                     .child(div().flex_1().child(Label::new(strings.habit_constant_reminder)))
@@ -575,7 +581,7 @@ impl CountdownView {
                 let on = draft.icon.as_deref() == Some(*emoji);
                 div()
                     .id(SharedString::from(format!("countdown-emoji-{emoji}")))
-                    .size(px(30.))
+                    .size(touch_size(px(30.), cx))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -590,22 +596,25 @@ impl CountdownView {
                     }))
             })))
             .child(
-                h_flex().gap_1p5().children(
+                h_flex().when(is_touch(cx), |el| el.flex_wrap()).when(!is_touch(cx), |el| el.gap_1p5()).children(
                     std::iter::once(None)
                         .chain(lists_panel::LIST_COLORS.iter().map(|c| Some(*c)))
                         .map(|color| {
                             let on = draft.color.as_deref() == color;
                             let fill = lists_panel::parse_color(color).unwrap_or(theme.colors().accent);
-                            div()
-                                .id(SharedString::from(format!(
-                                    "countdown-color-{}",
-                                    color.unwrap_or("none")
-                                )))
-                                .size(px(20.))
+                            let swatch = div()
+                                .size(px(if is_touch(cx) { 28. } else { 20. }))
                                 .rounded_full()
-                                .cursor_pointer()
                                 .bg(fill.opacity(if color.is_none() { 0.35 } else { 1. }))
-                                .when(on, |el| el.border_2().border_color(theme.colors().text))
+                                .when(on, |el| el.border_2().border_color(theme.colors().text));
+                            div()
+                                .id(SharedString::from(format!("countdown-color-{}", color.unwrap_or("none"))))
+                                .size(touch_size(px(20.), cx))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(swatch)
                                 .on_click(self.draft_listener(cx, move |d| {
                                     d.color = color.map(str::to_owned)
                                 }))
@@ -680,7 +689,8 @@ impl CountdownView {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("countdown-row-{which:?}")))
-                    .h(px(32.))
+                    .test_id(move || format!("countdown-row-{which:?}"))
+                    .h(touch_size(px(32.), cx))
                     .px_3()
                     .rounded(px(6.))
                     .border_1()
@@ -698,14 +708,12 @@ impl CountdownView {
                     })),
             )
             .when(on, |el| {
-                el.child(PopoverAttachment::new(
-                    Placement::BelowLeft,
-                    popover(cx)
-                        .w(px(294.))
-                        .p_2()
-                        .on_mouse_down_out(self.draft_listener(cx, |d| d.open = None))
-                        .child(menu),
-                ))
+                let menu = popover(cx)
+                    .w(px(294.))
+                    .p_2()
+                    .on_mouse_down_out(self.draft_listener(cx, |d| d.open = None))
+                    .child(menu);
+                el.child(under_field(Placement::BelowLeft, menu, cx))
             })
             .into_any_element()
     }
