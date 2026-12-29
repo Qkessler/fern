@@ -69,7 +69,7 @@ impl Modal {
     /// Height left for the card after the window shadow and backdrop padding.
     pub fn available_height(window: &Window) -> Pixels {
         let inset = window.client_inset().unwrap_or_default() + BACKDROP_PADDING;
-        (window.viewport_size().height - inset * 2.).max(px(0.))
+        (crate::adaptive::visible_bounds(window).size.height - inset * 2.).max(px(0.))
     }
 
     /// Sets the maximum height for a card with scrollable content.
@@ -162,6 +162,8 @@ impl RenderOnce for Modal {
             .absolute()
             .inset_0()
             .p(BACKDROP_PADDING)
+            .pt(BACKDROP_PADDING + crate::adaptive::covered_top(window))
+            .pb(BACKDROP_PADDING + crate::adaptive::covered_bottom(window))
             .flex()
             .items_center()
             .justify_center()

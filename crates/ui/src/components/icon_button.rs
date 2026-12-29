@@ -1,13 +1,53 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyView, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AnyView, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use icons::IconName;
 use theme::ActiveTheme;
 
 use crate::traits::ClickHandler;
-use crate::{Clickable, Color, Disableable, Icon, IconSize, Toggleable};
+use crate::{Clickable, Color, Disableable, Icon, IconSize, Toggleable, adaptive};
+
+/// A finger's target around a smaller control. It reaches past the control's own place in the
+/// layout, so that rows keep their height.
+pub(crate) struct TouchTarget {
+    pub size: Pixels,
+    footprint: gpui::Size<Pixels>,
+    pub enlarged: bool,
+}
+
+impl TouchTarget {
+    /// For controls that may stand side by side: each keeps its target's whole width free.
+    pub fn in_a_row(control: Pixels, cx: &App) -> Self {
+        let size = adaptive::touch_size(control, cx);
+        Self { size, footprint: gpui::size(size, control), enlarged: size > control }
+    }
+
+    /// For a control with no other beside it.
+    pub fn around(control: Pixels, cx: &App) -> Self {
+        Self { footprint: gpui::size(control, control), ..Self::in_a_row(control, cx) }
+    }
+
+    /// Lays `target` out as large as the control, letting it reach past its edges.
+    pub fn overhang(&self, target: Stateful<Div>) -> AnyElement {
+        if !self.enlarged {
+            return target.into_any_element();
+        }
+        div()
+            .relative()
+            .flex_none()
+            .w(self.footprint.width)
+            .h(self.footprint.height)
+            .child(
+                target
+                    .absolute()
+                    .left((self.footprint.width - self.size) / 2.)
+                    .top((self.footprint.height - self.size) / 2.),
+            )
+            .into_any_element()
+    }
+}
 
 /// A square button with an icon and a hover background.
 type TooltipBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyView + 'static>;
@@ -156,21 +196,35 @@ impl RenderOnce for IconButton {
             .rotate(rotation - 0.40 * rest)
             .color(icon_color)
             .when_some(hover_group.clone(), |icon, (group, color)| icon.group_hover_color(group, color));
+        let target = TouchTarget::in_a_row(self.size, cx);
         let button = div()
             .id(self.id)
             .when_some(self.aria_label, |el, label| el.role(gpui::Role::Button).aria_label(label))
             .when_some(hover_group, |el, (group, _)| el.group(group))
             .flex_none()
-            .size(self.size)
+            .size(target.size)
+            // Targets in neighbouring rows may overlap; only the one on top answers.
+            .when(target.enlarged, |el| el.block_mouse_except_scroll())
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .when(self.selected, |el| el.bg(colors.element_selected))
+            .when(self.selected && !target.enlarged, |el| el.bg(colors.element_selected))
+            .when(self.selected && target.enlarged, |el| {
+                el.relative().child(
+                    div()
+                        .absolute()
+                        .top((target.size - self.size) / 2.)
+                        .left((target.size - self.size) / 2.)
+                        .size(self.size)
+                        .rounded(px(6.))
+                        .bg(colors.element_selected),
+                )
+            })
             .when(self.disabled, |el| el.opacity(0.4).cursor_default())
             .when(!self.disabled, |el| {
                 feedback.bind(el).cursor_pointer().relative()
-                    .when(!self.selected, |el| el.child(face))
+                    .when(!self.selected && !target.enlarged, |el| el.child(face))
                     .when_some(self.on_click, |el, handler| el.on_click(handler))
             })
             .when_some(self.tooltip, |el, tooltip| el.tooltip(tooltip))
@@ -181,8 +235,8 @@ impl RenderOnce for IconButton {
                 None => el.child(icon),
             });
         match tip {
-            Some((text, side, amount)) => super::tooltip::attach_tip(button, amount, text, side, cx),
-            None => button,
+            Some((text, side, amount)) => target.overhang(super::tooltip::attach_tip(button, amount, text, side, cx)),
+            None => target.overhang(button),
         }
     }
 }
@@ -246,5 +300,60 @@ mod tests {
 
         cx.simulate_click(disabled_bounds.center(), Modifiers::default());
         assert_eq!(disabled.get(), 0);
+    }
+
+    #[gpui::test]
+    fn a_finger_hits_past_a_small_button_that_keeps_its_place(cx: &mut TestAppContext) {
+        cx.update(theme::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| IconButtonTestView {
+            enabled_clicks: clicks.clone(),
+            disabled_clicks: Rc::default(),
+        });
+        cx.simulate_resize(size(px(200.), px(100.)));
+        let height = cx.debug_bounds("ib-enabled").unwrap().size.height;
+        cx.update(|_, cx| adaptive::InputMode::Touch.set(cx));
+        cx.run_until_parked();
+
+        let bounds = cx.debug_bounds("ib-enabled").unwrap();
+        assert_eq!((bounds.size.width, bounds.size.height), (px(44.), height));
+        cx.simulate_click(bounds.center() + gpui::point(px(0.), px(20.)), Modifiers::default());
+        assert_eq!(clicks.get(), 1);
+    }
+
+    struct Neighbours {
+        presses: Rc<std::cell::RefCell<Vec<usize>>>,
+    }
+
+    impl Render for Neighbours {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            crate::h_flex().p(px(60.)).flex_wrap().w(px(210.)).children((0..4).map(|index| {
+                let presses = self.presses.clone();
+                div().debug_selector(move || format!("neighbour-{index}")).child(
+                    IconButton::new(("neighbour", index), IconName::Plus)
+                        .size(px(19.))
+                        .on_click(move |_, _, _| presses.borrow_mut().push(index)),
+                )
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_tap_never_presses_two_buttons(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            theme::init(cx);
+            adaptive::InputMode::Touch.set(cx);
+        });
+        let presses = Rc::new(std::cell::RefCell::default());
+        let (_, cx) = cx.add_window_view(|_, _| Neighbours { presses: presses.clone() });
+        cx.simulate_resize(size(px(400.), px(300.)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("neighbour-0").unwrap();
+        for offset in [-20., 0., 20.] {
+            cx.simulate_click(first.center() + gpui::point(px(offset), px(0.)), Modifiers::default());
+            assert_eq!(presses.take(), [0], "{offset} px from the middle");
+        }
+        cx.simulate_click(first.center() + gpui::point(px(0.), px(12.)), Modifiers::default());
+        assert_eq!(presses.take().len(), 1, "where two rows' targets overlap");
     }
 }

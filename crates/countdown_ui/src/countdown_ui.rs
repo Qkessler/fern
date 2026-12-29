@@ -357,7 +357,7 @@ impl CountdownView {
                     .absolute()
                     .top(px(6.))
                     .right(px(32.))
-                    .opacity(if pinned || touch::active() { 1. } else { 0. })
+                    .opacity(if pinned || touch::active(cx) { 1. } else { 0. })
                     .group_hover(group.clone(), |s| s.opacity(1.))
                     .child(
                         IconButton::new(SharedString::from(format!("countdown-pin-{id}")), IconName::Pin)
@@ -376,7 +376,7 @@ impl CountdownView {
                     .absolute()
                     .top(px(6.))
                     .right(px(6.))
-                    .opacity(if touch::active() { 1. } else { 0. })
+                    .opacity(if touch::active(cx) { 1. } else { 0. })
                     .group_hover(group, |s| s.opacity(1.))
                     .when(self.card_menu == Some(id), |el| el.opacity(1.))
                     .child(

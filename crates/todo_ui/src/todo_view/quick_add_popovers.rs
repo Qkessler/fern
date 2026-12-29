@@ -12,7 +12,7 @@ impl TodoView {
         let row = |i: u8, icon: IconName, label: String, set: bool| {
             h_flex()
                 .id(SharedString::from(format!("add-date-row-{i}")))
-                .h(px(36.))
+                .h(touch_size(px(36.), cx))
                 .px_1()
                 .gap_2()
                 .rounded(px(5.))
@@ -29,7 +29,7 @@ impl TodoView {
         let choice = |id: SharedString, label: String, selected: bool| {
             h_flex()
                 .id(id)
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .px_2()
                 .gap_2()
                 .rounded(px(5.))
@@ -171,7 +171,7 @@ impl TodoView {
             .id(id)
             .debug_selector(move || id.into())
             .flex_1()
-            .h(px(28.))
+            .h(touch_size(px(28.), cx))
             .flex()
             .items_center()
             .justify_center()
@@ -192,7 +192,7 @@ impl TodoView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let available = ui::PopoverAttachment::available_size(window);
+        let available = ui::PopoverAttachment::available_size(window, cx);
         popover(cx)
             .w(px(260.).min(available.width.max(px(0.))))
             .max_h(available.height.max(px(0.)))
@@ -236,7 +236,7 @@ impl TodoView {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -276,7 +276,7 @@ impl TodoView {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(30.))
+                .h(touch_size(px(30.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -328,7 +328,7 @@ impl TodoView {
                         .id(SharedString::from(format!("add-horizon-{key}")))
                         .debug_selector(move || format!("add-horizon-{key}"))
                         .flex_1()
-                        .h(px(24.))
+                        .h(touch_size(px(24.), cx))
                         .px(px(3.))
                         .rounded(px(5.))
                         .border_1()
@@ -431,7 +431,7 @@ impl TodoView {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(28.))
+                .h(touch_size(px(28.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -532,7 +532,7 @@ impl TodoView {
             .child(
                 h_flex()
                     .id("add-range-all-day")
-                    .h(px(30.))
+                    .h(touch_size(px(30.), cx))
                     .px_1()
                     .cursor_pointer()
                     .child(div().flex_1().child(Label::new(strings.range_all_day).size(LabelSize::Small)))
@@ -758,19 +758,7 @@ impl TodoView {
     pub(super) fn render_detailed_add(&self, strings: &'static Strings, expanded: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let input_focus = self.quick_add.input.read(cx).focus_handle(cx);
-        let date_button = self.add_date_button(Placement::BelowLeft, window, strings, cx);
-        let open_menu = |side: bool| {
-            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.quick_add.menu_open = !this.quick_add.menu_open;
-                this.quick_add.side = side.then_some(AddSide::Lists);
-                cx.notify();
-            })
-        };
-        let priority_color = self
-            .quick_add.draft
-            .priority
-            .and_then(|p| task_rows::priority_color(p, &theme))
-            .map_or(Color::Muted, Color::Custom);
+        let toolbar = self.render_add_toolbar(strings, window, cx);
         v_flex()
             .test_id(|| "quick-add-box".to_owned())
             .mx(px(LIST_COLUMN_INSET))
@@ -785,59 +773,74 @@ impl TodoView {
             .bg(theme.colors().surface_background)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&input_focus, cx))
             .child(self.render_add_input(strings, cx))
-            .child(
-                h_flex()
-                    .h(px(24. * expanded))
-                    .opacity(expanded)
-                    .gap_1()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(date_button)
-                    .child(
-                        IconButton::new("add-priority", task_rows::priority_button_icon(self.quick_add.draft.priority.unwrap_or_default()))
-                            .aria_label(task_rows::priority_label(self.quick_add.draft.priority.unwrap_or_default(), strings))
-                            .size(px(24.))
-                            .icon_size(IconSize::Small)
-                            .icon_color(priority_color)
-                            .tooltip(Tooltip::text(strings.summary_priority))
-                            .on_click(open_menu(false)),
-                    )
-                    .child(
-                        IconButton::new("add-list", IconName::Inbox)
-                            .size(px(24.))
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text(strings.move_to))
-                            .on_click(open_menu(true)),
-                    )
-                    .child(self.add_field_popovers(
-                        div().relative().child(
-                            IconButton::new("add-more", IconName::Ellipsis)
-                                .size(px(24.))
-                                .icon_size(IconSize::Small)
-                                .tooltip(Tooltip::text(strings.more))
-                                .on_click(open_menu(false)),
-                        ),
-                        strings,
-                        cx,
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("add-submit")
-                            .h(px(24.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.))
-                            .cursor_pointer()
-                            .bg(theme.colors().accent)
-                            .child(Label::new(strings.add).size(LabelSize::Small).color(Color::OnAccent))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let text = this.quick_add.input.read(cx).text().to_owned();
-                                this.submit_new_task(&text, window, cx);
-                            })),
-                    ),
-            )
+            .child(toolbar.h(px(24. * expanded)).opacity(expanded))
             .into_any_element()
+    }
+
+    /// The add field's buttons: date, priority, list, the options menu and Add.
+    pub(super) fn render_add_toolbar(&self, strings: &'static Strings, window: &Window, cx: &mut Context<Self>) -> ui::HorizontalStack {
+        let theme = cx.theme().clone();
+        let date_button = self.add_date_button(Placement::BelowLeft, window, strings, cx);
+        let open_menu = |side: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.quick_add.menu_open = !this.quick_add.menu_open;
+                this.quick_add.side = side.then_some(AddSide::Lists);
+                cx.notify();
+            })
+        };
+        let priority_color = self
+            .quick_add.draft
+            .priority
+            .and_then(|p| task_rows::priority_color(p, &theme))
+            .map_or(Color::Muted, Color::Custom);
+        h_flex()
+            .gap_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(date_button)
+            .child(
+                IconButton::new("add-priority", task_rows::priority_button_icon(self.quick_add.draft.priority.unwrap_or_default()))
+                    .aria_label(task_rows::priority_label(self.quick_add.draft.priority.unwrap_or_default(), strings))
+                    .size(px(24.))
+                    .icon_size(IconSize::Small)
+                    .icon_color(priority_color)
+                    .tooltip(Tooltip::text(strings.summary_priority))
+                    .on_click(open_menu(false)),
+            )
+            .child(
+                IconButton::new("add-list", IconName::Inbox)
+                    .size(px(24.))
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text(strings.move_to))
+                    .on_click(open_menu(true)),
+            )
+            .child(self.add_field_popovers(
+                div().relative().child(
+                    IconButton::new("add-more", IconName::Ellipsis)
+                        .size(px(24.))
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text(strings.more))
+                        .on_click(open_menu(false)),
+                ),
+                strings,
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("add-submit")
+                    .h(touch_size(px(24.), cx))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .bg(theme.colors().accent)
+                    .child(Label::new(strings.add).size(LabelSize::Small).color(Color::OnAccent))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let text = this.quick_add.input.read(cx).text().to_owned();
+                        this.submit_new_task(&text, window, cx);
+                    })),
+            )
     }
 
     pub(super) fn set_add_side(&mut self, side: Option<AddSide>, window: &mut Window, cx: &mut Context<Self>) {
@@ -860,7 +863,7 @@ impl TodoView {
             let color = task_rows::priority_color(priority, &theme).unwrap_or(theme.colors().text_muted);
             div()
                 .id(SharedString::from(format!("add-priority-{}", priority.to_i64())))
-                .size(px(30.))
+                .size(touch_size(px(30.), cx))
                 .flex()
                 .items_center()
                 .justify_center()

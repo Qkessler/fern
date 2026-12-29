@@ -772,7 +772,7 @@ impl CalendarView {
                     })),
             )
         };
-        let touch = crate::touch::active();
+        let touch = crate::touch::active(cx);
         let count_controls = div()
             .relative()
             .flex_none()

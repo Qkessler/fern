@@ -61,7 +61,7 @@ impl SummaryView {
         });
         let hover_bg = cx.theme().colors().ghost_element_hover;
         h_flex()
-            .h(px(40.))
+            .h(touch_size(px(40.), cx))
             .px_4()
             .child(div().flex_1().child(Label::new(label)))
             .child(
@@ -109,7 +109,7 @@ impl SummaryView {
                             .id(group.clone())
                             .group(group.clone())
                             .when(cfg!(test), |el| el.debug_selector(move || format!("template-{id}")))
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .pl_2()
                             .pr_1()
                             .gap_1()
@@ -121,7 +121,7 @@ impl SummaryView {
                             .child(Label::new(template.name.clone()).size(LabelSize::Small).color(if selected { Color::Accent } else { Color::Default }))
                             .child(
                                 div()
-                                    .when(!crate::touch::active(), |el| el.invisible())
+                                    .when(!crate::touch::active(cx), |el| el.invisible())
                                     .group_hover(group, |s| s.visible())
                                     .when(cfg!(test), |el| el.debug_selector(move || format!("delete-template-{id}")))
                                     .child(
@@ -150,7 +150,7 @@ impl SummaryView {
                     .child(
                         h_flex()
                             .id("add-summary-template")
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .justify_center()
                             .rounded(px(6.))
                             .border_1()
@@ -176,7 +176,7 @@ impl SummaryView {
                 v_flex()
                     .gap_1p5()
                     .child(Label::new(strings.summary_template_hint).size(LabelSize::XSmall).color(Color::Muted))
-                    .child(h_flex().h(px(28.)).px_2().rounded(px(6.)).bg(surface).child(input.clone()))
+                    .child(h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(surface).child(input.clone()))
                     .child(
                         h_flex()
                             .gap_2()
@@ -185,7 +185,7 @@ impl SummaryView {
                                 div()
                                     .id("template-close")
                                     .px_3()
-                                    .h(px(26.))
+                                    .h(touch_size(px(26.), cx))
                                     .flex()
                                     .items_center()
                                     .rounded(px(6.))
@@ -200,7 +200,7 @@ impl SummaryView {
                                 div()
                                     .id("template-save")
                                     .px_3()
-                                    .h(px(26.))
+                                    .h(touch_size(px(26.), cx))
                                     .flex()
                                     .items_center()
                                     .rounded(px(6.))
@@ -366,7 +366,7 @@ impl SummaryView {
         });
         let hover_bg = cx.theme().colors().ghost_element_hover;
         h_flex()
-            .h(px(40.))
+            .h(touch_size(px(40.), cx))
             .px_4()
             .child(div().flex_1().child(Label::new(strings.summary_more)))
             .child(
@@ -511,7 +511,7 @@ impl SummaryView {
                     .child(self.row(strings.summary_date, period_label(options.period, today, week_start, strings), Menu::Period, periods, false, cx))
                     .children(self.custom.clone().map(|(start, end)| {
                         let field = |input: Entity<TextInput>| {
-                            h_flex().h(px(28.)).px_2().rounded(px(6.)).bg(input_bg).child(input)
+                            h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(input_bg).child(input)
                         };
                         v_flex()
                             .mx_3()
@@ -569,13 +569,31 @@ impl SummaryView {
                     })),
             );
 
+        let width = ui::WidthClass::of(window);
         v_flex()
             .flex_none()
-            .w(px(320.))
             .h_full()
-            .pt(crate::title_bar::height(window, cx))
-            .border_l_1()
-            .border_color(cx.theme().colors().border_variant)
+            .map(|el| {
+                if width != ui::WidthClass::Expanded {
+                    let inset = crate::title_bar::height(window, cx);
+                    el.w_full().when(width == ui::WidthClass::Medium, |el| el.pt(inset)).child(
+                        h_flex().h(px(52.)).px_4().justify_end().child(
+                            Button::new("summary-options-done", strings.done)
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Sm)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.options_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                } else {
+                    el.w(px(320.))
+                        .pt(crate::title_bar::height(window, cx))
+                        .border_l_1()
+                        .border_color(cx.theme().colors().border_variant)
+                }
+            })
             .child(v_scroll("summary-options-sidebar-scroll", content).flex_1().min_h_0())
     }
 }

@@ -30,6 +30,8 @@ const DETAIL_WIDTH: f32 = 419.;
 const DETAIL_MIN_WIDTH: f32 = 340.;
 const LIST_MIN_WIDTH: f32 = 360.;
 const ROW_HEIGHT: f32 = 40.;
+/// Room for a finger's target and for a second line under the title.
+const TOUCH_ROW_HEIGHT: f32 = 48.;
 /// Below this width the window is narrow, for View Options' Task Detail Layout.
 const NARROW_WINDOW: f32 = 1200.;
 /// Horizontal inset of the list pane's cards and rows (quick-add field, task rows, filter bar).
@@ -78,6 +80,7 @@ mod list_motion;
 mod list_render;
 mod menus;
 mod panel_dnd;
+mod panes;
 mod panel_dnd_moves;
 mod project_tabs;
 mod quick_add;
@@ -85,13 +88,18 @@ mod quick_add_popovers;
 mod reload;
 mod timeline;
 mod today_widgets;
+#[cfg(all(test, debug_assertions, target_os = "linux"))]
+mod screenshots;
 #[cfg(all(test, debug_assertions))]
 mod tests;
+#[cfg(test)]
+mod pane_tests;
 
 use batch::BatchMenu;
 use filters::FilterEdit;
 use kanban::{BoardCard, KanbanColRows};
 use list_render::{ListEntry, RowsCacheKey, chevron};
+use panes::{Pane, PaneState};
 use menus::{ClosedMenu, ListMenuTarget, SortMenu};
 use panel_dnd::{DragExpandTarget, PanelDragState};
 use quick_add::AddDraft;
@@ -236,7 +244,7 @@ pub struct TodoView {
     lists_width: f32,
     detail_width: f32,
     narrow_viewport: bool,
-    zoom_needs_popup: bool,
+    panes: PaneState,
     resizing: Option<Panel>,
     save_widths: Option<gpui::Task<()>>,
     collapsed_tasks: HashSet<Id>,
@@ -479,7 +487,7 @@ impl TodoView {
             lists_width,
             detail_width,
             narrow_viewport,
-            zoom_needs_popup: Self::zoom_needs_popup(window, cx),
+            panes: PaneState::new(window),
             resizing: None,
             save_widths: None,
             collapsed_tasks: HashSet::new(),
@@ -655,9 +663,15 @@ impl TodoView {
         if initial_active {
             this.reload_inner(false, false, cx);
             this.restore_tab_session(window, cx);
+            if this.panes.is_compact() {
+                this.set_view(View::Today, cx);
+            }
             #[cfg(debug_assertions)]
             this.apply_dev_state(window, cx);
         } else {
+            if this.panes.is_compact() {
+                this.view = View::Today;
+            }
             this.sync_subview_active(cx);
         }
         this
@@ -694,16 +708,10 @@ impl TodoView {
         self.uses_board_layout() && self.timeline.enabled && !self.kanban.enabled
     }
 
-    // At 150% a 900-point window has just 600 logical points. Keeping
-    // three panels open would squeeze most of the task list out of view.
-    // Use the existing popup temporarily without changing the saved layout.
-    fn zoom_needs_popup(window: &Window, cx: &App) -> bool {
-        desktop_common::zoom::UiZoom::current(cx) > 100
-            && window.viewport_size().width < px(desktop_common::window_state::MIN_WIDTH)
-    }
-
+    /// View Options' Pop-up, for a window with room for three narrow panes. With less room the
+    /// details take a pane's place instead.
     fn uses_popup_details(&self) -> bool {
-        self.zoom_needs_popup || (self.preferences.popup_details && self.narrow_viewport)
+        self.preferences.popup_details && self.narrow_viewport && self.panes.is_expanded()
     }
 
     fn uses_list_detail_panel(&self) -> bool {
@@ -717,16 +725,15 @@ impl TodoView {
     }
 
     fn sync_detail_inset(&mut self, cx: &mut Context<Self>) {
-        let top_inset = !self.uses_popup_details();
+        let top_inset = !self.uses_popup_details() && !self.panes.is_compact();
         self.detail.update(cx, |detail, cx| detail.set_top_inset(top_inset, cx));
     }
 
     fn sync_viewport(&mut self, window: &Window, cx: &mut Context<Self>) {
         let narrow = window.viewport_size().width < px(NARROW_WINDOW);
-        let zoom_needs_popup = Self::zoom_needs_popup(window, cx);
-        if self.narrow_viewport != narrow || self.zoom_needs_popup != zoom_needs_popup {
+        self.sync_width_class(window, cx);
+        if self.narrow_viewport != narrow {
             self.narrow_viewport = narrow;
-            self.zoom_needs_popup = zoom_needs_popup;
             self.sync_detail_inset(cx);
             cx.notify();
         }
@@ -967,15 +974,22 @@ impl Render for TodoView {
         let kanban_view = self.uses_board_layout();
         let timeline_view = self.uses_timeline_layout();
         let detail_open = !popup_details
+            && self.panes.shows(Pane::Details)
             && (!kanban_view || (self.selected.is_some() && !self.is_multi_selecting()) || self.list_activity.is_some());
+        let lists_shown = self.lists_shown();
         // The dragged width, narrowed while the window leaves the task list too little room.
         let client_width = window.viewport_size().width - window.client_inset().unwrap_or_default() * 2.;
         let view_width = f32::from(client_width) - crate::sidebar::WIDTH;
-        let detail_width = self.detail_width.min(self.max_detail_width(view_width)).max(DETAIL_MIN_WIDTH);
+        let (narrow_lists, narrow_details) = self.narrow_pane_widths(view_width, f32::from(client_width));
+        let detail_width = if self.panes.is_expanded() {
+            self.detail_width.min(self.max_detail_width(view_width)).max(DETAIL_MIN_WIDTH)
+        } else {
+            narrow_details
+        };
         // A wide sidebar saved on a larger screen must not squeeze the editor out
         // of a three-column window. Keep the saved width for when it fits again.
-        let lists_width = if self.zoom_needs_popup {
-            self.lists_width.min((view_width - LIST_MIN_WIDTH).max(lists_panel::MIN_WIDTH))
+        let lists_width = if !self.panes.is_expanded() {
+            narrow_lists
         } else if detail_open || self.view == View::Summary {
             self.lists_width.min((view_width - DETAIL_MIN_WIDTH - LIST_MIN_WIDTH).max(lists_panel::MIN_WIDTH))
         } else {
@@ -998,7 +1012,7 @@ impl Render for TodoView {
             (empty, None)
         };
 
-        let header_width = view_width - if self.show_lists { lists_width } else { 0. };
+        let header_width = view_width - if lists_shown { lists_width } else { 0. };
         let project_header = (self.uses_task_header() && self.loaded_view.as_ref() == Some(&self.view))
             .then(|| self.render_task_header(header_width, kanban_only, closed_header, window, cx));
         let list = self.render_list_pane(
@@ -1027,7 +1041,10 @@ impl Render for TodoView {
 
         self.ensure_lists_index();
 
-        let lists_t = ui::motion::value("lists-open", f32::from(self.show_lists), ui::motion::PANEL, window, cx);
+        let lists_t = ui::motion::value("lists-open", f32::from(lists_shown), ui::motion::PANEL, window, cx);
+        let lists_t = if self.panes.is_compact() { f32::from(lists_shown) } else { lists_t };
+        let edges = self.safe_edges(window);
+        let toast_bottom = edges.bottom + self.floating_clearance();
         let mode = if timeline_view { 2 } else if kanban_view { 1 } else { 0 };
         let swap = ui::motion::change("task-display-mode", mode, ui::motion::NORMAL, window, cx);
         let list = if let Some((old, phase)) = swap {
@@ -1055,7 +1072,14 @@ impl Render for TodoView {
         h_flex()
             .relative()
             .size_full()
+            .pt(edges.top)
+            .pr(edges.right)
+            .pb(edges.bottom)
+            .pl(edges.left)
+            .child(crate::touch::track_input(window, cx))
             .key_context("Tasks")
+            // Alone in the window, the lists and the details still answer Escape and the like.
+            .when(self.panes.is_compact() && self.panes.current() != Pane::Tasks, |el| el.track_focus(&self.list_focus))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.cancel_tab_drag(window, cx) {
                     window.prevent_default();
@@ -1091,7 +1115,7 @@ impl Render for TodoView {
                 }
                 this.finish_panel_drag_up(event, window, cx);
             }))
-            .when(self.show_lists || lists_t > 0., |el| {
+            .when(lists_shown || lists_t > 0., |el| {
                 let active_drag = self.panel_dnd.panel_drag.as_ref().map(|d| &d.item);
                 let highlight_target = self.panel_dnd.panel_drag.as_ref().and_then(|d| d.highlight.as_ref());
                 el.child(div().relative().flex_none().h_full()
@@ -1137,9 +1161,22 @@ impl Render for TodoView {
                     },
                     window,
                     cx,
-                )).child(self.resize_handle(Panel::Lists, cx)))
+                )).when(!self.panes.is_compact(), |el| el.child(self.resize_handle(Panel::Lists, cx))))
             })
             .map(|el| {
+                if self.panes.is_compact() {
+                    let pane = self.panes.current();
+                    let (id, content, from) = match pane {
+                        Pane::Lists => return el,
+                        Pane::Details => ("details-pane", self.render_compact_details(strings, window, cx), 24.),
+                        Pane::Tasks if self.view == View::Summary => {
+                            ("summary-pane", self.render_compact_summary(window, cx), 0.)
+                        }
+                        Pane::Tasks => ("tasks-pane", list, 0.),
+                    };
+                    let content = div().flex().flex_1().min_w_0().h_full().child(content);
+                    return el.child(ui::motion::appear(id, content, from, 0.));
+                }
                 if self.view == View::Summary {
                     return el.child(div().flex_1().min_w_0().h_full().child(self.summary.clone()));
                 }
@@ -1149,6 +1186,9 @@ impl Render for TodoView {
                     if (timeline_view || kanban_only) && (self.selected.is_none() || multi)
                         && self.list_activity.is_none() && detail_t == 0.
                     {
+                        return el.child(list);
+                    }
+                    if !self.panes.is_expanded() && detail_t == 0. {
                         return el.child(list);
                     }
                     // View Options' Pop-up: in a narrow window an opened task shows over the list.
@@ -1179,13 +1219,13 @@ impl Render for TodoView {
             .when(
                 !matches!(self.view, View::Summary)
                     && self.is_multi_selecting()
-                    && (popup_details || ((timeline_view || kanban_only) && self.list_activity.is_none())),
+                    && (popup_details || !self.panes.shows(Pane::Details) || ((timeline_view || kanban_only) && self.list_activity.is_none())),
                 |el| {
                     let bottom = if self.undo.is_some() { px(72.) } else { px(24.) };
                     el.child(
                         div()
                             .absolute()
-                            .bottom(bottom)
+                            .bottom(bottom + toast_bottom)
                             .left_0()
                             .right_0()
                             .flex()
@@ -1196,8 +1236,10 @@ impl Render for TodoView {
             )
             .when_some(self.overlays.filter_edit.as_ref().map(|edit| self.render_filter_edit(edit, window, cx)), |el, dialog| el.child(dialog))
             .when_some(undo_text, |el, label| {
-                el.child(self.render_undo_toast(label, undo_visible, strings, &theme, cx))
+                el.child(self.render_undo_toast(label, undo_visible, toast_bottom, strings, &theme, cx))
             })
+            .children(self.render_add_button(edges, strings, cx))
+            .children(self.render_add_sheet(strings, window, cx))
             .children(self.render_tab_notice(cx))
             .children(self.render_context_menu(strings, cx))
             .children(self.render_habit_context_menu(strings, cx))

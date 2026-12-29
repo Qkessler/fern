@@ -74,7 +74,9 @@ pub fn render<V: 'static>(id: &'static str, headings_open: bool, attach: bool, c
     });
     // Let the report toolbar wrap between related groups of tools.
     let group = || h_flex().flex_none().when(!attach, |el| el.gap_0p5());
-    let mut row = h_flex().when(!attach, |el| el.gap_x_3().gap_y_0p5());
+    let mut row = h_flex().when(!attach, |el| el.gap_x_3().gap_y_0p5()).when(crate::touch::active(cx), |el| {
+        el.flex_wrap().gap_x_0().gap_y(ui::adaptive::TOUCH_TARGET - size).py(px(12.))
+    });
     let mut tools_group = group().child(
         div()
             .relative()

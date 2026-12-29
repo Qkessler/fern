@@ -14,7 +14,8 @@
 //! While the last input came from a finger, `active` is true, and the controls that otherwise
 //! show only under the mouse are shown all the time. Elsewhere this does nothing.
 
-use gpui::{App, Bounds, Pixels, Point, Window};
+use gpui::{App, Bounds, IntoElement, Pixels, Point, Window};
+use ui::InputMode;
 
 /// Starts taking touch input for `window`.
 pub fn init(window: &Window, cx: &mut App) {
@@ -22,8 +23,28 @@ pub fn init(window: &Window, cx: &mut App) {
 }
 
 /// Whether the last input came from a finger rather than a mouse.
-pub fn active() -> bool {
-    imp::active()
+pub fn active(cx: &App) -> bool {
+    imp::active() || InputMode::of(cx).is_touch()
+}
+
+/// Keeps `ui::InputMode` current. Put it in a window's root element.
+#[cfg(not(windows))]
+pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
+    ui::adaptive::track_input(window, cx)
+}
+
+/// Fingers arrive here as a mouse, so only the gestures above can tell them apart.
+#[cfg(windows)]
+pub fn track_input(_: &Window, cx: &mut App) -> impl IntoElement + use<> {
+    thread_local! {
+        static LAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let touching = imp::active();
+    if LAST.replace(touching) != touching {
+        let mode = if touching { InputMode::Touch } else { InputMode::Mouse };
+        mode.set(cx);
+    }
+    gpui::Empty
 }
 
 /// Whether the mouse press being handled is a tap made here. The touch keyboard opens for it.

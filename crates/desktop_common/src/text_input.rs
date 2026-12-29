@@ -173,6 +173,8 @@ pub struct TextInput {
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     last_layout: Option<TextLayout>,
+    /// The caret and the window's visible bottom that the field last asked to scroll into view.
+    revealed: Option<(usize, Pixels)>,
     pending_click: Option<Point<Pixels>>,
     is_selecting: bool,
     cancellable: bool,
@@ -219,6 +221,7 @@ impl TextInput {
             selection_reversed: false,
             marked_range: None,
             last_layout: None,
+            revealed: None,
             pending_click: None,
             is_selecting: false,
             cancellable: true,

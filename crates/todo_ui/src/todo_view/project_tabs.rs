@@ -809,7 +809,7 @@ impl TodoView {
         let nav = &self.projects;
         let theme = cx.theme().clone();
         let menu = nav.menu;
-        let available = PopoverAttachment::available_size(window);
+        let available = PopoverAttachment::available_size(window, cx);
         let width = available.width.min(px(360.));
         let height = nav.entries.iter().map(|e| ROW + if e.heading { HEADING } else { 0. }).sum::<f32>();
         let height = px(height.clamp(48., 392.)).min((available.height - px(122.)).max(px(36.)));
@@ -876,7 +876,7 @@ impl TodoView {
                         let label = format!("{} · {}", strings.new_project, nav.input.read(cx).text().trim());
                         el.flex().items_center().child(
                             h_flex().id("create-from-tab").debug_selector(|| "create-from-tab".to_owned())
-                                .w_full().min_w_0().h(px(36.)).px_2().gap_2().rounded(px(6.))
+                                .w_full().min_w_0().h(touch_size(px(36.), cx)).px_2().gap_2().rounded(px(6.))
                                 .role(gpui::Role::Button).aria_label(label.clone()).cursor_pointer()
                                 .bg(theme.colors().element_selected)
                                 .hover(|s| s.bg(theme.colors().ghost_element_hover))

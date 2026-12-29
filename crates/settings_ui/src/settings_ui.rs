@@ -1267,6 +1267,7 @@ impl Render for SettingsWindow {
         let chrome = SettingsChrome::for_window(window, cx);
         let overlays = (self.host.render_plugin_overlays)(window, cx);
         let root = h_flex()
+            .child(desktop_common::touch::track_input(window, cx))
             .id("settings-window")
             .track_focus(&self.focus_handle)
             .tab_group()

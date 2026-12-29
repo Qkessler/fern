@@ -253,6 +253,22 @@ impl PreparedText {
     }
 }
 
+impl TextElement {
+    /// Keeps what a finger types in sight, also when the keyboard rises over it.
+    fn reveal_caret(&self, caret: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let input = self.input.read(cx);
+        let wanted = (ui::InputMode::of(cx).is_touch() && input.focus_handle.is_focused(window))
+            .then(|| (input.cursor_offset(), ui::adaptive::visible_bounds(window).bottom()));
+        if input.revealed == wanted {
+            return;
+        }
+        self.input.update(cx, |input, _| input.revealed = wanted);
+        if wanted.is_some() {
+            window.request_autoscroll(caret);
+        }
+    }
+}
+
 impl Element for TextElement {
     type RequestLayoutState = Option<PreparedText>;
     type PrepaintState = PrepaintState;
@@ -492,6 +508,10 @@ impl Element for TextElement {
                 })
                 .collect()
         };
+
+        let caret = input.display_offset(input.cursor_offset());
+        let caret = Bounds::new(origin + layout.position_for_offset(caret), size(CARET_WIDTH, line_height));
+        self.reveal_caret(caret, window, cx);
 
         PrepaintState { layout: Some(layout), cursor, selection, highlights, text_y_offset, paint_backgrounds }
     }

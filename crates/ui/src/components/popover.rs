@@ -1,8 +1,10 @@
 use gpui::{
-    AnyElement, Anchor, App, Div, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window,
+    AnyElement, Anchor, App, Div, InteractiveElement, IntoElement, ParentElement, Pixels, Point, RenderOnce, Styled, Window,
     anchored, deferred, div, px,
 };
 use theme::ActiveTheme;
+
+use crate::{BottomSheet, adaptive};
 
 /// The frame of a popover menu. Build the content with children, then attach it with
 /// [`PopoverAttachment`].
@@ -38,10 +40,10 @@ struct MenuViewport {
 }
 
 impl RenderOnce for MenuViewport {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // A sticky note measures its native popup inside the owner window
         // before opening it. The owner's height must not constrain that popup.
-        let limit = self.max_height.unwrap_or_else(|| PopoverAttachment::available_size(window).height);
+        let limit = self.max_height.unwrap_or_else(|| PopoverAttachment::available_size(window, cx).height);
         // The frame has a one-pixel border on each side. The inner column must
         // keep its natural height so headers and separators never get squeezed.
         let viewport = div().id(self.id).p_1p5().child(self.items.flex_none());
@@ -76,30 +78,64 @@ pub enum Placement {
 }
 
 /// Renders a popover on top of the rest of the UI, attached to its parent, which must be
-/// `relative()`. The popover is moved inside the window when it would overflow.
+/// `relative()`. The popover is moved inside the window when it would overflow. For a finger in a
+/// compact window it is a [`BottomSheet`] instead.
 #[derive(IntoElement)]
 pub struct PopoverAttachment {
-    placement: Placement,
+    anchor: PopoverAnchor,
     content: AnyElement,
+}
+
+enum PopoverAnchor {
+    Parent(Placement),
+    Point(Point<Pixels>),
 }
 
 impl PopoverAttachment {
     const MARGIN: f32 = 8.;
 
     /// Match GPUI's anchor margins, including invisible client-side window borders.
-    pub fn available_size(window: &Window) -> gpui::Size<gpui::Pixels> {
+    pub fn available_size(window: &Window, cx: &App) -> gpui::Size<gpui::Pixels> {
+        if adaptive::uses_sheets(window, cx) {
+            return gpui::size(window.viewport_size().width, BottomSheet::content_height(window));
+        }
         let inset = (px(Self::MARGIN) + window.client_inset().unwrap_or_default()) * 2.;
-        window.viewport_size() - gpui::size(inset, inset)
+        adaptive::visible_bounds(window).size - gpui::size(inset, inset)
     }
 
     pub fn new(placement: Placement, content: impl IntoElement) -> Self {
-        Self { placement, content: content.into_any_element() }
+        Self { anchor: PopoverAnchor::Parent(placement), content: content.into_any_element() }
+    }
+
+    /// A menu at a point of the window, for a right click or a long press.
+    pub fn at(position: Point<Pixels>, content: impl IntoElement) -> Self {
+        Self { anchor: PopoverAnchor::Point(position), content: content.into_any_element() }
     }
 }
 
 impl RenderOnce for PopoverAttachment {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let (attach, anchor) = match self.placement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Side menus open from inside another popover, so they paint above it.
+        let priority = match self.anchor {
+            PopoverAnchor::Parent(Placement::LeftSide | Placement::RightSide) => 2,
+            _ => 1,
+        };
+        if adaptive::uses_sheets(window, cx) {
+            return BottomSheet::new("popover-sheet", self.content).priority(priority).into_any_element();
+        }
+        let placement = match self.anchor {
+            PopoverAnchor::Parent(placement) => placement,
+            PopoverAnchor::Point(position) => {
+                let panel = crate::motion::appear("context-menu", div().relative()
+                    .child(crate::motion::panel_edge(0., -3.)).child(self.content), 0., -3.);
+                return deferred(
+                    anchored().position(position).snap_to_window_with_margin(px(Self::MARGIN)).child(panel),
+                )
+                .with_priority(priority)
+                .into_any_element();
+            }
+        };
+        let (attach, anchor) = match placement {
             Placement::BelowLeft => (div().absolute().top(px(30.)).left_0(), Anchor::TopLeft),
             Placement::BelowRight => (div().absolute().top(px(30.)).right_0(), Anchor::TopRight),
             Placement::BelowCenter => (div().absolute().top(px(30.)).left_1_2(), Anchor::TopCenter),
@@ -113,7 +149,7 @@ impl RenderOnce for PopoverAttachment {
             Placement::LeftOf => (div().absolute().top_0().left(px(-10.)), Anchor::TopRight),
             Placement::RightOf => (div().absolute().top_0().right(px(-10.)), Anchor::TopLeft),
         };
-        let (x, y) = match self.placement {
+        let (x, y) = match placement {
             Placement::AboveRight | Placement::AboveLeft => (0., 4.),
             // Cascading menus share a pointer corridor and may fit their window exactly.
             Placement::LeftSide | Placement::RightSide => (0., 0.),
@@ -124,11 +160,10 @@ impl RenderOnce for PopoverAttachment {
         };
         let panel = crate::motion::appear("popover-open", div().relative()
             .child(crate::motion::panel_edge(x, y)).child(self.content), x, y);
-        // Side menus open from inside another popover, so they paint above it.
-        let priority = if matches!(self.placement, Placement::LeftSide | Placement::RightSide) { 2 } else { 1 };
         attach.child(
             deferred(anchored().anchor(anchor).snap_to_window_with_margin(px(Self::MARGIN)).child(panel))
                 .priority(priority),
         )
+        .into_any_element()
     }
 }

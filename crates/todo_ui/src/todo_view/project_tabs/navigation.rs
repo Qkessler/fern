@@ -118,7 +118,8 @@ impl Route {
 
 impl TodoView {
     pub(in crate::todo_view) fn uses_task_header(&self) -> bool {
-        !matches!(self.view, View::Summary | View::Search(_))
+        !self.panes.is_compact()
+            && !matches!(self.view, View::Summary | View::Search(_))
             && (Self::resumable(&self.view) || !self.show_lists
                 || !self.projects.tabs.is_empty() || !self.projects.smart.is_empty()
                 || self.projects.menu.is_some_and(Menu::searchable))

@@ -98,7 +98,7 @@ impl RenderOnce for ListItem {
         let hover = feedback.surface(hover_color.opacity(0.), hover_color, None);
         crate::h_flex()
             .id(self.id)
-            .h(self.height)
+            .h(crate::adaptive::touch_size(self.height, cx))
             .flex_none()
             .gap_2()
             .px_2()

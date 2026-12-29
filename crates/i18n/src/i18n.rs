@@ -635,6 +635,7 @@ pub struct Strings {
     /// The names of `fern_core::filter::examples()`, in its order.
     pub filter_example_names: [&'static str; 4],
     pub close: &'static str,
+    pub back: &'static str,
     pub edit_matrix: &'static str,
     pub matrix_dates: [&'static str; 5],
     pub order: &'static str,

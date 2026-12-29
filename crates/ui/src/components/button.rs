@@ -174,7 +174,7 @@ impl RenderOnce for Button {
             .child(face)
             .when(self.full_width, |el| el.w_full())
             .when(!self.full_width, |el| el.flex_none())
-            .h(self.size.height())
+            .h(crate::adaptive::touch_size(self.size.height(), cx))
             .px(self.size.padding_x())
             .gap_1p5()
             .justify_center()

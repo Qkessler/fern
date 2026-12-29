@@ -91,6 +91,7 @@ impl TodoView {
             _ => None,
         };
         self.list_activity = Some(self.store.list_activity(list, 300).unwrap_or_default());
+        self.show_pane(Pane::Details, cx);
         self.overlays.header_menu_open = false;
         cx.notify();
     }
@@ -522,7 +523,7 @@ impl TodoView {
                             div()
                                 .id(id)
                                 .px_2p5()
-                                .h(px(26.))
+                                .h(touch_size(px(26.), cx))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -601,7 +602,7 @@ impl TodoView {
                             div()
                                 .id(id)
                                 .px_2()
-                                .h(px(26.))
+                                .h(touch_size(px(26.), cx))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1202,7 +1203,7 @@ impl TodoView {
                 value.map_or(placeholder.into(), |date| task_rows::short_date(date, strings).into());
             h_flex()
                 .id(if which == RangeEnd::Start { "range-start" } else { "range-end" })
-                .h(px(30.))
+                .h(touch_size(px(30.), cx))
                 .px_2()
                 .rounded(px(6.))
                 .border_1()
@@ -1277,7 +1278,7 @@ impl TodoView {
                         div()
                             .id("range-cancel")
                             .flex_1()
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1292,7 +1293,7 @@ impl TodoView {
                         div()
                             .id("range-confirm")
                             .flex_1()
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1357,10 +1358,11 @@ impl TodoView {
             Some(lists) => format!("{} ({})", strings.all_lists, lists.len()).into(),
         };
         let open = self.overlays.closed_menu.clone();
+        let filter_button_height = touch_size(px(24.), cx);
         let filter_button = |id: &'static str, label: SharedString, active: bool| {
             h_flex()
                 .id(id)
-                .h(px(24.))
+                .h(filter_button_height)
                 .px_2()
                 .gap_1()
                 .rounded(px(5.))
@@ -1443,7 +1445,7 @@ impl TodoView {
                         div()
                             .id("closed-lists-cancel")
                             .flex_1()
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1458,7 +1460,7 @@ impl TodoView {
                         div()
                             .id("closed-lists-ok")
                             .flex_1()
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1476,7 +1478,7 @@ impl TodoView {
             );
 
         h_flex()
-            .h(px(30.))
+            .h(touch_size(px(30.), cx))
             .flex_none()
             .px(px(LIST_COLUMN_INSET))
             .gap_2()
@@ -1558,7 +1560,7 @@ impl TodoView {
                     div()
                         .id(id)
                         .flex_1()
-                        .h(px(30.))
+                        .h(touch_size(px(30.), cx))
                         .flex()
                         .items_center()
                         .justify_center()

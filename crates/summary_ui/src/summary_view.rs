@@ -89,6 +89,8 @@ pub struct SummaryView {
     more_side: Option<u8>,
     /// The "Custom" date fields, while open.
     custom: Option<(Entity<TextInput>, Entity<TextInput>)>,
+    /// Whether the options cover the report, in a window too narrow for both.
+    options_open: bool,
     /// Restores focus to `focus_handle` after `dismiss_transient` closes an inline input.
     pending_focus: bool,
 }
@@ -259,6 +261,7 @@ impl SummaryView {
             confirm_delete_template: None,
             editing: false,
             heading_menu: false,
+            options_open: false,
             pending_focus: false,
         };
         cx.observe_global::<desktop_common::data_version::DataVersion>(|this, cx| {
@@ -418,6 +421,7 @@ impl SummaryView {
             || std::mem::take(&mut self.save_menu)
             || std::mem::take(&mut self.copy_menu)
             || std::mem::take(&mut self.heading_menu)
+            || std::mem::take(&mut self.options_open)
         {
             true
         } else if self.naming.take().is_some() || self.custom.take().is_some() {
@@ -842,6 +846,11 @@ impl Render for SummaryView {
                     }))
             }));
 
+        let width = ui::WidthClass::of(window);
+        let compact = width == ui::WidthClass::Compact;
+        let options_beside = width == ui::WidthClass::Expanded;
+        self.options_open &= !options_beside;
+        let options_open = self.options_open;
         h_flex()
             .relative()
             .size_full()
@@ -854,14 +863,14 @@ impl Render for SummaryView {
                     window.focus(&this.focus_handle, cx);
                 }
             }))
-            .child(
+            .when(!options_open, |el| el.child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .child(
                         h_flex()
-                            .mt(crate::title_bar::header_inset(window, cx))
+                            .when(!compact, |el| el.mt(crate::title_bar::header_inset(window, cx)))
                             .h(px(52.))
                             .px_4()
                             .gap_2()
@@ -874,8 +883,20 @@ impl Render for SummaryView {
                                     .items_center()
                                     .text_size(px(20.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(strings.summary),
+                                    .when(!compact, |el| el.child(strings.summary)),
                             ))
+                            .when(!options_beside, |el| {
+                                el.child(
+                                    Button::new("summary-options", strings.view_options)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Sm)
+                                        .icon(IconName::Settings2)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.options_open = true;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .when(has_manual_edits, |el| {
                                 el.child(
                                     div()
@@ -1030,8 +1051,8 @@ impl Render for SummaryView {
                                 .children(copy_popover)
                         }),
                     ),
-            )
-            .child(self.render_options(window, cx))
+            ))
+            .when(options_beside || options_open, |el| el.child(self.render_options(window, cx)))
             .when_some(self.pending_options.clone(), |el, next| {
                 el.child(
                     ConfirmDialog::new(

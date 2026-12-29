@@ -968,7 +968,7 @@ impl FocusView {
                     )
                     .child(Label::new(format_minutes(session.minutes(), strings)).size(LabelSize::XSmall).color(Color::Muted))
                     .child(
-                        div().opacity(if crate::touch::active() { 1. } else { 0. }).group_hover(group, |s| s.opacity(1.)).child(
+                        div().opacity(if crate::touch::active(cx) { 1. } else { 0. }).group_hover(group, |s| s.opacity(1.)).child(
                             IconButton::new(SharedString::from(format!("delete-record-{session_id}")), IconName::X)
                                 .size(px(20.))
                                 .icon_size(IconSize::XSmall)

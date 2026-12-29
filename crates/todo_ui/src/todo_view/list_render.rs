@@ -251,11 +251,12 @@ impl TodoView {
     /// Measure against the list viewport itself, including during sidebar animations.
     fn task_list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let state = self.list_state.clone();
+        let bottom = self.floating_clearance() + px(16.);
         let render = cx.processor(|this, (ix, width), _, cx| this.render_entry(ix, width, cx));
         gpui::container_query(move |size, _, _| {
             list(state, move |ix, window, cx| render((ix, size.width), window, cx))
                 .size_full()
-                .pb_4()
+                .pb(bottom)
         })
     }
 
@@ -291,7 +292,7 @@ impl TodoView {
         match self.list_entries.get(ix).cloned() {
             Some(ListEntry::NewSection) => match self.new_section.clone() {
                 Some(input) => h_flex()
-                    .h(px(32.))
+                    .h(touch_size(px(32.), cx))
                     .mx(px(GUTTER))
                     .px_2()
                     .rounded(px(6.))
@@ -481,7 +482,7 @@ impl TodoView {
                     .child(
                         div()
                             .id(SharedString::from(format!("subproject-more-{sub_id}")))
-                            .opacity(if crate::touch::active() { 1. } else { 0. })
+                            .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                             .group_hover(group, |s| s.opacity(1.))
                             .child(
                                 IconButton::new(SharedString::from(format!("subproject-more-btn-{sub_id}")), IconName::Ellipsis)
@@ -1021,8 +1022,10 @@ impl TodoView {
         let wont_do = task.is_wont_do();
         let read_only = self.is_task_read_only(task);
         let closed_view = matches!(self.view, View::Completed | View::WontDo);
-        let selected = self.is_task_selected(id);
+        let selected = self.is_task_selected(id) && self.marks_selection(cx);
         let group = format!("task-{id}");
+        let touch = crate::touch::active(cx);
+        let row_height = if touch { TOUCH_ROW_HEIGHT } else { ROW_HEIGHT };
 
         let marker = if task.kind == Kind::Note {
             Icon::new(IconName::FileText).into_any_element()
@@ -1045,25 +1048,6 @@ impl TodoView {
                 })
                 .into_any_element()
         };
-        // A finger gets a wider target around the box, which does the same.
-        let marker = if crate::touch::active() && task.kind != Kind::Note && !read_only {
-            div()
-                .id("marker-target")
-                .p(px(8.))
-                .m(px(-8.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if cx.has_active_drag() {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    this.toggle(id, !done && !wont_do, cx);
-                }))
-                .child(marker)
-                .into_any_element()
-        } else {
-            marker
-        };
-
         let deadline_badge = task_rows::deadline_badge_with(
             task,
             today,
@@ -1121,7 +1105,7 @@ impl TodoView {
             .min_h(px(24.))
             .justify_center()
             .debug_selector(|| format!("task-title-field-{id}"))
-            .when(!read_only && title_input.is_none(), |el| {
+            .when(!read_only && title_input.is_none() && !self.title_opens_task(cx), |el| {
                 el.cursor(gpui::CursorStyle::IBeam).on_click(cx.listener(
                     move |this, event: &gpui::ClickEvent, window, cx| {
                         if cx.has_active_drag() {
@@ -1197,7 +1181,7 @@ impl TodoView {
             })
         };
         let indent = depth.min(task_rows::MAX_VISUAL_TASK_INDENT) as f32 * INDENT;
-        let menu_width = if read_only && !task.is_deleted() { 0. } else { 30. };
+        let menu_width = if touch || (read_only && !task.is_deleted()) { 0. } else { 30. };
         let row_width = pane_width - px(
             LIST_COLUMN_INSET * 2. + entry.indent_px() + indent + GUTTER + 16. + ROW_ICON_GAP + menu_width,
         );
@@ -1268,10 +1252,10 @@ impl TodoView {
                 };
                 let button = row_layout::due_button(button_id, task, label, header_day, color, strings, cx)
                     .debug_selector(move || format!("task-due-{id}"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .when(!touch, |el| el.on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.save_preferences(|p| p.countdown_dates = !p.countdown_dates, cx);
-                    }));
+                    })));
                 el.child(schedule.children(timezone()).child(button))
             })
             .when_some(horizon_badge, |el, (label, past)| {
@@ -1287,7 +1271,7 @@ impl TodoView {
             .when_some(deadline_badge, |el, badge| {
                 let badge_id = SharedString::from(format!("deadline-badge-{id}"));
                 let deadline = row_layout::deadline(badge_id, task, badge, strings, cx)
-                    .when(!closed_view && !read_only, |el| {
+                    .when(!closed_view && !read_only && !touch, |el| {
                         el.cursor_pointer()
                             .hover(|s| s.bg(theme.colors().element_hover))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1327,7 +1311,7 @@ impl TodoView {
                         .id(SharedString::from(format!("trash-actions-{id}")))
                         .flex_none()
                         .gap_1()
-                        .opacity(if crate::touch::active() { 1. } else { 0. })
+                        .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                         .group_hover(group.clone(), |s| s.opacity(1.))
                         .child(
                             IconButton::new(SharedString::from(format!("restore-button-{id}")), IconName::RotateCcw)
@@ -1388,7 +1372,7 @@ impl TodoView {
             .when_some(drop_indicator, |el, plan| {
                 el.child(Self::render_drop_indicator(&plan, GUTTER, accent, theme.colors().background))
             })
-            .min_h(px(if details { ROW_HEIGHT + 14. } else { ROW_HEIGHT }))
+            .min_h(px(if details { row_height + 14. } else { row_height }))
             .flex()
             .pl(px(indent))
             .rounded(px(6.))
@@ -1414,12 +1398,12 @@ impl TodoView {
                 div()
                     .id("toggle-children")
                     .w(px(GUTTER))
-                    .h(px(ROW_HEIGHT))
+                    .h(px(row_height))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(has_children, |el| {
+                    .when(has_children && !touch, |el| {
                         el.child(chevron(collapsed)).on_click(cx.listener(move |this, _, _, cx| {
                             if cx.has_active_drag() {
                                 return;
@@ -1444,7 +1428,7 @@ impl TodoView {
                         h_flex()
                             .flex_none()
                             .self_start()
-                            .h(px(ROW_HEIGHT - 2.))
+                            .h(px(row_height - 2.))
                             .test_id(move || format!("task-marker-{id}"))
                             .child(marker),
                     )
@@ -1459,11 +1443,29 @@ impl TodoView {
                     .when(task.pinned_at.is_some() && !closed_view, |el| {
                         el.child(ui::motion::Pin { size: IconSize::XSmall, color: Color::Accent })
                     })
-                    .child(row_layout::content(title, metadata)),
+                    .child(row_layout::content(title, metadata))
+                    // The gutter's arrow is too close to the checkbox for a finger.
+                    .when(has_children && touch, |el| {
+                        el.child(
+                            div()
+                                .id("toggle-children-touch")
+                                .debug_selector(move || format!("task-fold-{id}"))
+                                .flex_none()
+                                .size(ui::adaptive::TOUCH_TARGET)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(chevron(collapsed))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_task_collapsed(id, cx);
+                                })),
+                        )
+                    }),
             )
             // Keep the menu button inside the row, including in Trash and while editing,
             // but omit it for read-only archived-list tasks (matching the original).
-            .when(!read_only || task.is_deleted(), |el| {
+            .when(!touch && (!read_only || task.is_deleted()), |el| {
                 let more_group = SharedString::from(format!("row-more-{id}"));
                 el.child(
                     div()
@@ -1551,10 +1553,7 @@ impl TodoView {
                     .flex_none()
                     .when(cfg!(test), |el| el.debug_selector(|| "todo-header-toggle-sidebar".to_owned()))
                     .child(
-                        IconButton::new("toggle-sidebar", IconName::PanelLeft)
-                            .size(px(project_tabs::TOGGLE_SIZE))
-                            .tooltip(Tooltip::text(strings.toggle_sidebar))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_lists(cx))),
+                        self.render_lists_button(cx).size(px(project_tabs::TOGGLE_SIZE)),
                     ),
             )
             .child(if matches!(self.view, View::Search(_)) {
@@ -1598,6 +1597,7 @@ impl TodoView {
                                 .w_full()
                                 .min_w_0()
                                 .truncate()
+                                .debug_selector(|| "todo-header-title".to_owned())
                                 .child(self.view_title(strings, cx)),
                         ),
                 )
@@ -1632,12 +1632,12 @@ impl TodoView {
             // The Completed and Won't Do views have only Print, as the original's.
             .when(closed_header, |el| el.child(IconButton::new("print-closed", IconName::Printer).tooltip(Tooltip::text(strings.print)).on_click(cx.listener(|this, _, _, cx| this.print_list(cx)))))
             .when(layout_button, |el| el.child(self.project_layout_switch(compact, cx)))
-            .when(kanban_only && !browser, |el| {
+            .when(kanban_only && !browser && !self.panes.is_compact(), |el| {
                 let workflow_on = self.kanban.workflow;
                 el.child(
                     h_flex()
                         .id("kanban-workflow-toggle")
-                        .h(px(26.))
+                        .h(touch_size(px(26.), cx))
                         .px_2()
                         .gap_1()
                         .rounded(px(6.))
@@ -1704,7 +1704,7 @@ impl TodoView {
         }
         let theme = cx.theme().clone();
         let today = Self::today();
-        Some(h_flex().mx(px(HEADER_INSET)).min_w_0().flex_none().gap_2().h(px(28.))
+        Some(h_flex().mx(px(HEADER_INSET)).min_w_0().flex_none().gap_2().h(touch_size(px(28.), cx))
             .when(!segments.is_empty(), |el| {
                 const CRUMB_PADDING: f32 = 3.;
                 let count = segments.len();
@@ -1734,6 +1734,9 @@ impl TodoView {
                                         .cursor_pointer()
                                         .rounded(px(4.))
                                         .px(px(CRUMB_PADDING))
+                                        .when(crate::touch::active(cx), |el| {
+                                            el.h(ui::adaptive::TOUCH_TARGET).flex().items_center()
+                                        })
                                         .hover(|s| s.bg(theme.colors().ghost_element_hover))
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1824,8 +1827,8 @@ impl TodoView {
             .when(matches!(self.view, View::Completed | View::WontDo), |el| {
                 el.child(self.render_closed_filters(strings, cx))
             })
-            .when(!self.is_read_only_view() && !kanban_view && self.preferences.detailed_input, |el| el.child(self.render_detailed_add(strings, detailed, window, cx)))
-            .when(!self.is_read_only_view() && !kanban_view && !self.preferences.detailed_input, |el| el.child(
+            .when(!self.is_read_only_view() && !kanban_view && self.preferences.detailed_input && !self.opens_add_sheet(), |el| el.child(self.render_detailed_add(strings, detailed, window, cx)))
+            .when(!self.is_read_only_view() && !kanban_view && !self.preferences.detailed_input && !self.opens_add_sheet(), |el| el.child(
                 // Lined up with the task rows on both edges (`LIST_COLUMN_INSET`) and on the
                 // leading icon / text axes (`GUTTER` = 1 px border + `GUTTER - 1` left padding).
                 h_flex()
@@ -1900,7 +1903,7 @@ impl TodoView {
                         // Share spare space with the list below (habits and countdowns
                         // can still be present). Drop the top padding on short windows.
                         el.child(div().flex_1().min_h_0().max_h(px(80.)))
-                            .child(div().w_full().flex_none().child(self.render_empty_state(strings, theme, px(12.))))
+                            .child(div().w_full().flex_none().child(self.render_empty_state(strings, theme, px(12.), cx)))
                     })
                     .child(
                         div()

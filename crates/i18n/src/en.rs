@@ -495,6 +495,7 @@ pub static EN: Strings = Strings {
     filter_examples: "Examples",
     filter_example_names: ["Due today and important", "Overdue or high priority", "Undated tasks outside the Inbox", "In Progress tasks"],
     close: "Close",
+    back: "Back",
     edit_matrix: "Edit Matrix",
     matrix_dates: ["Overdue", "Today", "Tomorrow", "Later", "No Date"],
     order: "Order",

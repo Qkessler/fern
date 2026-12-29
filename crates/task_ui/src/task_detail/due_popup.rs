@@ -25,7 +25,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(28.))
+                .h(touch_size(px(28.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -104,7 +104,7 @@ impl TaskDetail {
     }
 
     pub(super) fn render_due_popup(&self, strings: &'static Strings, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        self.render_due_popup_in(ui::PopoverAttachment::available_size(window), strings, cx)
+        self.render_due_popup_in(ui::PopoverAttachment::available_size(window, cx), strings, cx)
     }
 
     pub(super) fn render_due_popup_in(&self, available: gpui::Size<Pixels>, strings: &'static Strings, cx: &mut Context<Self>) -> AnyElement {
@@ -119,7 +119,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(32.))
+                .h(touch_size(px(32.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -175,7 +175,7 @@ impl TaskDetail {
             let color = if active { Color::Accent } else { Color::Default };
             h_flex()
                 .id(id)
-                .h(px(32.))
+                .h(touch_size(px(32.), cx))
                 .px_1()
                 .gap_2()
                 .rounded(px(6.))
@@ -212,7 +212,7 @@ impl TaskDetail {
                     .gap_1()
                     .child(
                         h_flex()
-                            .h(px(28.))
+                            .h(touch_size(px(28.), cx))
                             .px_2()
                             .rounded(px(6.))
                             .bg(theme.colors().background)
@@ -289,7 +289,7 @@ impl TaskDetail {
                         .when_some(self.tz_input.clone(), |el, input| {
                             el.child(
                                 h_flex()
-                                    .h(px(28.))
+                                    .h(touch_size(px(28.), cx))
                                     .px_2()
                                     .rounded(px(6.))
                                     .bg(theme.colors().background)
@@ -375,7 +375,7 @@ impl TaskDetail {
                     .child(
                         h_flex()
                             .id("reminder-constant")
-                            .h(px(28.))
+                            .h(touch_size(px(28.), cx))
                             .px_2()
                             .gap_2()
                             .rounded(px(4.))
@@ -495,7 +495,7 @@ impl TaskDetail {
                     div()
                         .id(id)
                         .flex_1()
-                        .h(px(28.))
+                        .h(touch_size(px(28.), cx))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -569,11 +569,12 @@ impl TaskDetail {
         let reminder_label: SharedString = due_picker::reminder_label(&draft.reminders, draft.time.is_some(), strings, cx)
             .map_or(strings.reminder.into(), Into::into);
 
+        let button_height = touch_size(px(30.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(30.))
+                .h(button_height)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -611,7 +612,7 @@ impl TaskDetail {
                         .id(SharedString::from(format!("due-horizon-{key}")))
                         .debug_selector(move || format!("due-horizon-{key}"))
                         .flex_1()
-                        .h(px(24.))
+                        .h(touch_size(px(24.), cx))
                         .px(px(3.))
                         .rounded(px(5.))
                         .border_1()
@@ -684,7 +685,7 @@ impl TaskDetail {
                         div()
                             .id(id)
                             .flex_1()
-                            .h(px(26.))
+                            .h(touch_size(px(26.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -793,7 +794,7 @@ impl TaskDetail {
     }
 
     pub(super) fn render_deadline_popup(&self, strings: &'static Strings, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        self.render_deadline_popup_in(ui::PopoverAttachment::available_size(window), strings, cx)
+        self.render_deadline_popup_in(ui::PopoverAttachment::available_size(window, cx), strings, cx)
     }
 
     pub(super) fn render_deadline_popup_in(&self, available: gpui::Size<Pixels>, strings: &'static Strings, cx: &mut Context<Self>) -> AnyElement {
@@ -833,7 +834,7 @@ impl TaskDetail {
                 .id(id)
                 .debug_selector(move || id.to_owned())
                 .flex_1()
-                .h(px(30.))
+                .h(touch_size(px(30.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -866,11 +867,12 @@ impl TaskDetail {
         header_cfg.today_id = Some("deadline-this-month");
         header_cfg.today_tooltip = Some(strings.this_month);
 
+        let button_height = touch_size(px(30.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(30.))
+                .h(button_height)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -969,7 +971,7 @@ impl TaskDetail {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_completed_at_popup_in(ui::PopoverAttachment::available_size(window), strings, cx)
+        self.render_completed_at_popup_in(ui::PopoverAttachment::available_size(window, cx), strings, cx)
     }
 
     pub(super) fn render_completed_at_popup_in(
@@ -991,7 +993,7 @@ impl TaskDetail {
                 .id(id)
                 .debug_selector(move || id.to_owned())
                 .flex_1()
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .px_1p5()
                 .flex()
                 .items_center()
@@ -1050,11 +1052,12 @@ impl TaskDetail {
         let typed_invalid = !typed_time.is_empty() && due_picker::parse_time(&typed_time).is_none();
         let time_label: SharedString = calendar::format_time(draft.time, strings, cx).into();
 
+        let button_height = touch_size(px(30.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(30.))
+                .h(button_height)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1132,7 +1135,7 @@ impl TaskDetail {
                 h_flex()
                     .id("completed-at-time-row")
                     .debug_selector(|| "completed-at-time-row".into())
-                    .h(px(32.))
+                    .h(touch_size(px(32.), cx))
                     .px_1()
                     .gap_2()
                     .rounded(px(6.))
@@ -1165,7 +1168,7 @@ impl TaskDetail {
                         .gap_1()
                         .child(
                             h_flex()
-                                .h(px(28.))
+                                .h(touch_size(px(28.), cx))
                                 .px_2()
                                 .rounded(px(6.))
                                 .bg(theme.colors().background)
@@ -1290,7 +1293,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1311,7 +1314,7 @@ impl TaskDetail {
                 div()
                     .id(SharedString::from(format!("reminder-unit-{unit:?}")))
                     .flex_1()
-                    .h(px(24.))
+                    .h(touch_size(px(24.), cx))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1372,7 +1375,7 @@ impl TaskDetail {
             div()
                 .id(SharedString::from(format!("repeat-unit-{i}")))
                 .flex_1()
-                .h(px(24.))
+                .h(touch_size(px(24.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1428,7 +1431,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1441,7 +1444,7 @@ impl TaskDetail {
         // The original's repeat modes: Due Dates, Completion Date, Specific Dates, Forgetting Curve.
         let mode = h_flex()
             .id("repeat-mode")
-            .h(px(26.))
+            .h(touch_size(px(26.), cx))
             .px_2()
             .justify_between()
             .rounded(px(5.))
@@ -1708,7 +1711,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(24.))
+                .h(touch_size(px(24.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1738,7 +1741,7 @@ impl TaskDetail {
         let chip = |id: SharedString, label: String, on: bool, bit: u32| {
             div()
                 .id(id)
-                .h(px(22.))
+                .h(touch_size(px(22.), cx))
                 .min_w(px(22.))
                 .px_1()
                 .flex()
@@ -1755,7 +1758,7 @@ impl TaskDetail {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(24.))
+                .h(touch_size(px(24.), cx))
                 .px_2()
                 .flex()
                 .items_center()

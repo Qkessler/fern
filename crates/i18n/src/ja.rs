@@ -495,6 +495,7 @@ pub const JA: Strings = Strings {
     filter_examples: "例",
     filter_example_names: ["今日が期限で重要", "期限切れまたは高優先度", "インボックス以外の日付なしタスク", "進行中のタスク"],
     close: "閉じる",
+    back: "戻る",
     edit_matrix: "マトリクスを編集",
     matrix_dates: ["期限切れ", "今日", "明日", "後で", "日付なし"],
     order: "並び順",

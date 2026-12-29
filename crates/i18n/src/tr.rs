@@ -495,6 +495,7 @@ pub const TR: Strings = Strings {
     filter_examples: "Örnekler",
     filter_example_names: ["Bugün bitmesi gereken önemli görevler", "Gecikmiş veya yüksek öncelikli", "Gelen Kutusu dışındaki tarihsiz görevler", "Devam Eden görevler"],
     close: "Kapat",
+    back: "Geri",
     edit_matrix: "Matrisi Düzenle",
     matrix_dates: ["Gecikmiş", "Bugün", "Yarın", "Sonra", "Tarihsiz"],
     order: "Sıra",

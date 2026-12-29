@@ -109,7 +109,7 @@ impl TodoView {
                     .to_owned();
                     h_flex()
                         .id(SharedString::from(format!("habit-row-{id}")))
-                        .h(px(ROW_HEIGHT))
+                        .h(px(if crate::touch::active(cx) { TOUCH_ROW_HEIGHT } else { ROW_HEIGHT }))
                         .pl(px(GUTTER))
                         .pr_3()
                         .gap(px(ROW_ICON_GAP))
@@ -276,7 +276,7 @@ impl TodoView {
                     let days = countdown.span(today).total_days;
                     let when = if date == today { strings.today.to_owned() } else { format!("{days} {}", strings.habit_days) };
                     h_flex()
-                        .h(px(ROW_HEIGHT))
+                        .h(px(if crate::touch::active(cx) { TOUCH_ROW_HEIGHT } else { ROW_HEIGHT }))
                         .pl(px(GUTTER))
                         .pr_3()
                         .gap(px(ROW_ICON_GAP))

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Renders the Tasks screen at every size to PNG files, with no display.
+# Usage: script/task-screenshots <output directory> [name filter]
+# Needs a Vulkan driver. For a software one, set VK_ICD_FILENAMES to lavapipe's or SwiftShader's JSON.
+set -euo pipefail
+
+output=${1:?usage: script/task-screenshots <output directory> [name filter]}
+mkdir -p "$output"
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+
+cargo run --quiet -p fern_core --example seed_showcase -- "$workdir/tasks.db"
+FERN_SCREENSHOT_DB="$workdir/tasks.db" \
+FERN_SCREENSHOT_DIR=$(realpath "$output") \
+FERN_SCREENSHOT_FILTER=${2:-} \
+    cargo test --quiet -p todo_ui --lib task_screenshots -- --ignored --nocapture

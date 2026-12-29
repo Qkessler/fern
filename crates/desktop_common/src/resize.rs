@@ -44,7 +44,7 @@ pub fn handle(panel: Panel, dragged: bool, on_reset: impl Fn(&mut Window, &mut A
         .absolute()
         .top_0()
         .bottom_0()
-        .w(px(if crate::touch::active() { TOUCH_HANDLE_WIDTH } else { HANDLE_WIDTH }))
+        .w(px(if crate::touch::active(cx) { TOUCH_HANDLE_WIDTH } else { HANDLE_WIDTH }))
         .map(|el| match panel {
             Panel::Lists => el.right_0(),
             Panel::Detail => el.left_0(),

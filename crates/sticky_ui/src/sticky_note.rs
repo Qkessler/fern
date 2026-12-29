@@ -655,13 +655,15 @@ impl Render for StickyNote {
         let titlebar = ui::motion::color("sticky-bar", gpui::rgb(titlebar).into(), ui::motion::PANEL, window, cx);
         let reveal = ui::motion::change("sticky-fold", self.compact, ui::motion::NORMAL, window, cx)
             .map_or(1., |(_, t)| ui::motion::ease(t));
+        let track_input = crate::touch::track_input(window, cx);
         let hover_control = |el: gpui::Div| {
-            el.when(!crate::touch::active(), |el| {
+            el.when(!crate::touch::active(cx), |el| {
                 el.opacity(0.).group_hover("sticky-window", |style| style.opacity(1.))
             })
         };
         let root = v_flex()
             .id("sticky-window")
+            .child(track_input)
             .group("sticky-window")
             .track_focus(&self.focus_handle)
             .key_context("StickyNote")
@@ -792,7 +794,7 @@ impl Render for StickyNote {
                                     .when(self.pinned, |el| {
                                         el.opacity(0.85).group_hover("sticky-window", |style| style.opacity(1.))
                                     })
-                                    .when(!self.pinned && !crate::touch::active(), |el| {
+                                    .when(!self.pinned && !crate::touch::active(cx), |el| {
                                         el.opacity(0.).group_hover("sticky-window", |style| style.opacity(1.))
                                     })
                                     .child(

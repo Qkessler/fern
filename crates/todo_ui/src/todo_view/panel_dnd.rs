@@ -83,6 +83,9 @@ impl TodoView {
     }
 
     pub(super) fn panel_event(&mut self, event: lists_panel::PanelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(event, lists_panel::PanelEvent::OpenProject { .. } | lists_panel::PanelEvent::OpenSection(_)) {
+            self.show_pane(Pane::Tasks, cx);
+        }
         use lists_panel::PanelEvent;
         match event {
             PanelEvent::OpenProject { id, keep } => return self.select_sidebar_project(id, keep, window, cx),
