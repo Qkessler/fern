@@ -5,3 +5,6 @@
 .idea/
 .vscode/
 /dist
+
+# Personal plans and notes shared between agents
+/docs/personal
