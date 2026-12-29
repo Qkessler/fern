@@ -18,7 +18,7 @@ export async function run({ fern, screenshot, server }) {
   await fern.connect(server);
 
   await server.expireLogin();
-  await fern.tap("sync-action");
+  await fern.syncNow();
   await fern.waitForProblem("LoginExpired");
   await fern.page.waitForTimeout(500);
   await screenshot("login");

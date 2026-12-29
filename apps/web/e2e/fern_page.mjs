@@ -99,9 +99,43 @@ export class FernPage {
     await this.waitUntilSynced();
   }
 
+  isPhone() {
+    return this.page.viewportSize().width < 600;
+  }
+
+  /** Opens a section by its id, such as "calendar", from the tabs, More or the sidebar. */
+  async openSection(name) {
+    const section = `section-${name}`;
+    if (!this.isPhone()) return this.tap(section);
+    await this.element("bottom-tab-more");
+    const tab = `bottom-tab-${section}`;
+    if ((await this.visibleIds()).includes(tab)) return this.tap(tab);
+    await this.tap("bottom-tab-more");
+    await this.tap(`more-${section}`);
+  }
+
+  async openSettings() {
+    if (this.isPhone()) {
+      await this.tap("bottom-tab-more");
+      await this.tap("more-settings");
+    } else {
+      await this.tap("avatar");
+      await this.tap("account-settings");
+    }
+    await this.element("settings-sync");
+  }
+
+  /** Asks for a sync the way the size of the screen offers it. */
+  async syncNow() {
+    if (!this.isPhone()) return this.tap("rail-sync");
+    await this.tap("bottom-tab-more");
+    await this.tap("more-sync");
+    await this.tap("bottom-tab-section-tasks");
+  }
+
   /** Adds tasks the way the size of the screen offers it. */
   async addTasks(...titles) {
-    const phone = this.page.viewportSize().width < 600;
+    const phone = this.isPhone();
     await this.tap(phone ? "floating-add" : "quick-add-box");
     for (const title of titles) {
       await this.type(title);

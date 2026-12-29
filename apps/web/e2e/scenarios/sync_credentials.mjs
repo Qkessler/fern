@@ -12,7 +12,9 @@ export async function run({ fern, screenshot, server }) {
 
   await fern.tap("connect-later");
   await fern.addTasks(local);
-  await fern.tap("sync-action");
+  await fern.openSettings();
+  await fern.tap("settings-sync");
+  await fern.tap("connection-action");
 
   fern.syncMayFail = true;
   const refused = async (connection) => {

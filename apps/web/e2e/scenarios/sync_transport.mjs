@@ -18,7 +18,7 @@ export async function run({ fern, server }) {
       request.resume();
       answer(response);
     };
-    await fern.tap("sync-action");
+    await fern.syncNow();
   };
   const failure = (pattern, timeout) => fern.waitUntil(`a failure like ${pattern}`, async () => (
     pattern.test((await fern.status()).problem ?? "")
@@ -43,6 +43,6 @@ export async function run({ fern, server }) {
   assert.ok(Date.now() - started > REQUEST_TIMEOUT_MS - 5_000, "it waited for the timeout");
 
   server.proxy.answer = undefined;
-  await fern.tap("sync-action");
+  await fern.syncNow();
   await fern.waitUntilSynced();
 }

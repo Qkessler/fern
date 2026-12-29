@@ -18,7 +18,7 @@ export async function run({ fern, screenshot }) {
   await fern.tap("floating-add");
   await fern.element("add-sheet");
   await fern.setKeyboardHeight(KEYBOARD_HEIGHT);
-  await fern.waitUntilGone("sync-bar");
+  await fern.waitUntilGone("bottom-tab-more");
   await fern.type(ADDED);
   await settle();
   const sheet = await fern.element("add-sheet");
@@ -29,7 +29,7 @@ export async function run({ fern, screenshot }) {
   await fern.press("Escape");
   await fern.waitUntilGone("add-sheet");
   await fern.setKeyboardHeight(0);
-  await fern.element("sync-bar");
+  await fern.element("bottom-tab-more");
 
   await fern.openMenu(row);
   await fern.element("bottom-sheet");

@@ -20,7 +20,7 @@ export async function run({ fern, screenshot, server }) {
   await peer("complete", received.id);
   await peer("add", fromPeer);
   await peer("sync");
-  await fern.tap("sync-action");
+  await fern.syncNow();
   await fern.task(fromPeer);
   await fern.task(fromBrowser, (task) => task.completed);
   await fern.waitUntilSynced();
