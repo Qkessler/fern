@@ -1,0 +1,34 @@
+[package]
+name = "app_shell"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/app_shell.rs"
+
+[dependencies]
+calendar_ui.workspace = true
+chrono.workspace = true
+countdown_ui.workspace = true
+desktop_common.workspace = true
+fern_core.workspace = true
+fern_i18n.workspace = true
+focus_ui.workspace = true
+gpui.workspace = true
+habit_ui.workspace = true
+horizons_ui.workspace = true
+life_clock_ui.workspace = true
+matrix_ui.workspace = true
+settings_ui.workspace = true
+task_ui.workspace = true
+theme.workspace = true
+todo_ui.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+assets.workspace = true
+gpui = { workspace = true, features = ["test-support"] }

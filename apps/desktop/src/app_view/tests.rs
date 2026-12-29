@@ -334,7 +334,7 @@ fn title_bar_overlays_full_height_columns_above_header_controls(cx: &mut gpui::T
     let (app, cx) = cx.add_window_view(|window, cx| AppView::new(store, true, window, cx));
     cx.simulate_resize(gpui::size(px(1200.), px(700.)));
     cx.update(|_, cx| {
-        let todo = app.read(cx).todo(cx).clone();
+        let todo = app.read(cx).todo(cx);
         todo.update(cx, |todo, cx| todo.select(task.id, cx));
     });
 

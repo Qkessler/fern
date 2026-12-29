@@ -11,7 +11,7 @@ use gpui::{
 use ui::prelude::*;
 
 use crate::actions::{CloseWindow, DismissTransient};
-use crate::app_shell::notify_save_failure;
+use app_shell::notify_save_failure;
 use crate::app_view::AppView;
 use crate::i18n;
 use crate::lists_panel;

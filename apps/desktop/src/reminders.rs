@@ -9,8 +9,8 @@ use chrono::{Local, NaiveDateTime};
 use fern_core::Store;
 use gpui::{AnyWindowHandle, AppContext as _, Context};
 
-use crate::app_shell::AppShell;
-pub use crate::app_shell::notices::*;
+use app_shell::AppShell;
+pub use app_shell::notices::*;
 use crate::i18n;
 use crate::task_rows;
 

@@ -7,7 +7,7 @@ use plugin_ui::{PluginView, PluginViewEvent};
 use ui::IconName;
 
 use super::AppView;
-use crate::app_shell::{PluginPage, ShellPlatform, WindowCommand};
+use app_shell::{PluginPage, ShellPlatform, WindowCommand};
 use crate::i18n;
 
 pub(super) struct DesktopPlatform {

@@ -3,8 +3,8 @@
 
 use ui::prelude::*;
 
-use crate::app_shell::notices::{Notice, Target};
-use crate::app_shell::{AppShell, Section};
+use app_shell::notices::{Notice, Target};
+use app_shell::{AppShell, Section};
 use crate::app_view::AppView;
 use crate::settings_window;
 
@@ -13,7 +13,7 @@ pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<Ap
         return;
     };
     let shell = this.shell.clone();
-    shell.update(cx, |shell, cx| apply_to_shell(shell, &state, window, cx));
+    shell.update(cx, |shell, cx| apply_to_shell(shell, state, window, cx));
     // `sync-config=<server>|<token>`: Settings → Sync filled in.
     if let Some(spec) = state.split(';').find_map(|part| part.strip_prefix("sync-config=")) {
         let (server, token) = spec.split_once('|').unwrap_or((spec, ""));

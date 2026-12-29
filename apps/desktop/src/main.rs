@@ -3,7 +3,6 @@
 
 #[cfg(test)]
 mod feature_regressions;
-mod app_shell;
 mod app_view;
 mod cli_install;
 #[cfg(debug_assertions)]

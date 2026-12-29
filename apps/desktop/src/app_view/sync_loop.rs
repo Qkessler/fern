@@ -13,7 +13,7 @@ use ui::prelude::*;
 use crate::i18n;
 
 use super::AppView;
-use crate::app_shell::cloud_needs_sign_in;
+use app_shell::cloud_needs_sign_in;
 
 const CLOUD_PUSH_DEBOUNCE: Duration = Duration::from_secs(2);
 

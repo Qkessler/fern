@@ -67,12 +67,14 @@ pub trait ShellPlatform {
     }
 }
 
+pub type RunWindowCommand = Box<dyn Fn(&mut Window, &mut App)>;
+
 pub struct WindowCommand {
     pub id: &'static str,
     pub icon: IconName,
     pub label: &'static str,
     pub checked: bool,
-    pub run: Box<dyn Fn(&mut Window, &mut App)>,
+    pub run: RunWindowCommand,
 }
 
 /// A plugin's view in the place of a section.

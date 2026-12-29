@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/app_shell",
     "crates/assets",
     "crates/calendar_ui",
     "crates/cli_install",
@@ -46,6 +47,7 @@ redundant_clone = "deny"
 todo = "deny"
 
 [workspace.dependencies]
+app_shell = { path = "crates/app_shell" }
 assets = { path = "crates/assets" }
 calendar_ui = { path = "crates/calendar_ui" }
 countdown_ui = { path = "crates/countdown_ui" }

@@ -18,7 +18,7 @@ mod plugins;
 mod sync_loop;
 
 use crate::actions::{CloseWindow, Quit, ToggleFullscreen};
-use crate::app_shell::{AppShell, Section, ShellEvent, cloud_needs_sign_in};
+use app_shell::{AppShell, Section, ShellEvent, cloud_needs_sign_in};
 use crate::i18n;
 use crate::release_notes::{self, ReleaseNotes};
 use crate::reminders;

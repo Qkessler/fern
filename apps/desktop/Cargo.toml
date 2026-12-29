@@ -12,20 +12,16 @@ name = "fern"
 path = "src/main.rs"
 
 [dependencies]
+app_shell.workspace = true
 assets.workspace = true
 calendar_ui.workspace = true
-countdown_ui.workspace = true
 desktop_common.workspace = true
 desktop_sync.workspace = true
 fern_core.workspace = true
 fern_cli_install = { workspace = true, features = ["manager"] }
 fern_i18n.workspace = true
-focus_ui.workspace = true
-habit_ui.workspace = true
-horizons_ui.workspace = true
 icons.workspace = true
 life_clock_ui.workspace = true
-matrix_ui.workspace = true
 plugin_ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -39,6 +35,7 @@ ui.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 futures.workspace = true
+focus_ui.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 raw-window-handle.workspace = true

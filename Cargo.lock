@@ -181,6 +181,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "app_shell"
+version = "0.4.4"
+dependencies = [
+ "assets",
+ "calendar_ui",
+ "chrono",
+ "countdown_ui",
+ "desktop_common",
+ "fern_core",
+ "fern_i18n",
+ "focus_ui",
+ "gpui",
+ "habit_ui",
+ "horizons_ui",
+ "life_clock_ui",
+ "matrix_ui",
+ "settings_ui",
+ "task_ui",
+ "theme",
+ "todo_ui",
+ "ui",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1850,12 +1874,12 @@ name = "fern_desktop"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "app_shell",
  "assets",
  "async-io",
  "block2 0.6.2",
  "calendar_ui",
  "chrono",
- "countdown_ui",
  "desktop_common",
  "desktop_sync",
  "dispatch2",
@@ -1866,12 +1890,9 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
- "habit_ui",
- "horizons_ui",
  "icons",
  "ksni",
  "life_clock_ui",
- "matrix_ui",
  "notify-rust",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

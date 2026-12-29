@@ -3,7 +3,7 @@ use plugin_ui::PluginHost;
 use ui::prelude::*;
 
 use crate::settings_window;
-use crate::app_shell::Section;
+use app_shell::Section;
 
 use super::AppView;
 
