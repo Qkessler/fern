@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, request as sendRequest } from "node:http";
 import { extname, resolve, sep } from "node:path";
 
 const CONTENT_TYPES = {
@@ -8,6 +8,7 @@ const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
   ".wasm": "application/wasm",
 };
 
@@ -40,10 +41,31 @@ function resolveInside(root, requestUrl) {
   return file.startsWith(root + sep) ? file : undefined;
 }
 
-/** Serves `directory` to this machine only, on a free port. */
-export async function serveDirectory(directory) {
+function forward(request, response, port) {
+  const upstream = sendRequest(
+    { host: "127.0.0.1", port, path: request.url, method: request.method, headers: request.headers },
+    (answer) => {
+      response.writeHead(answer.statusCode, answer.headers);
+      answer.pipe(response);
+    },
+  );
+  upstream.on("error", () => response.writeHead(502).end());
+  request.pipe(upstream);
+}
+
+/**
+ * Serves `directory` to this machine only, on a free port. `/sync` goes to the fern-server on
+ * `syncPort`, unless `proxy.answer` is set to something that answers in its place.
+ */
+export async function serveDirectory(directory, syncPort) {
   const root = resolve(directory);
+  const proxy = { answer: undefined };
   const server = createServer(async (request, response) => {
+    if (syncPort && request.url === "/sync") {
+      if (proxy.answer) proxy.answer(request, response);
+      else forward(request, response, syncPort);
+      return;
+    }
     try {
       const file = resolveInside(root, request.url);
       if (!file || !(await stat(file)).isFile()) throw new Error("not a file");
@@ -57,5 +79,12 @@ export async function serveDirectory(directory) {
     }
   });
   await new Promise((listening, failed) => server.once("error", failed).listen(0, "127.0.0.1", listening));
-  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
+  return {
+    url: `http://127.0.0.1:${server.address().port}/`,
+    proxy,
+    close() {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
 }

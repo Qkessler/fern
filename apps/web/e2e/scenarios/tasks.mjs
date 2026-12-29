@@ -9,6 +9,7 @@ export const sizes = ["tablet", "desktop"];
 export async function run({ fern, screenshot }) {
   assert.deepEqual((await fern.snapshot()).tasks, []);
 
+  await fern.tap("connect-later");
   await fern.tap("quick-add-box");
   for (const title of [DONE, OPEN]) {
     await fern.type(title);

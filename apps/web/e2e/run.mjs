@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 
 import { FernPage } from "./fern_page.mjs";
+import { startLocalServer } from "./local_server.mjs";
+import { connectRemoteServer } from "./remote_server.mjs";
 import { serveDirectory } from "./static_server.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -32,13 +34,21 @@ const CHROMIUM_FLAGS = [
 
 const { values: options, positionals: filters } = parseArgs({
   allowPositionals: true,
-  options: { dist: { type: "string" }, seed: { type: "string" }, screenshots: { type: "string" } },
+  options: {
+    dist: { type: "string" },
+    seed: { type: "string" },
+    screenshots: { type: "string" },
+    server: { type: "string" },
+    peer: { type: "string" },
+    url: { type: "string" },
+  },
 });
 
 /** SQLite can't open an in-memory copy of a database that is still in WAL mode. */
 async function readSeed(path) {
   const database = new DatabaseSync(path);
   database.exec("PRAGMA journal_mode = DELETE");
+  database.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('web_connect_later', '1')");
   database.close();
   return (await readFile(path)).toString("base64");
 }
@@ -60,14 +70,18 @@ async function loadScenarios() {
   })));
 }
 
-async function runCase(browser, url, seed, { name, scenario, size, theme }) {
+async function runCase(browser, site, seed, { name, scenario, size, theme }) {
+  const server = scenario.syncs ? await site.startCase() : undefined;
+  const url = server?.url ?? site.url;
   const context = await browser.newContext({ ...SIZES[size], colorScheme: theme, locale: scenario.locale ?? "en-US" });
   const page = await context.newPage();
   const fern = new FernPage(page, { touch: Boolean(SIZES[size].hasTouch) });
-  const screenshot = (label) => fern.screenshot(
-    join(options.screenshots, `${name.replaceAll("/", "-")}${label ? `-${label}` : ""}.png`),
+  const screenshotPath = (label) => (
+    join(options.screenshots, `${name.replaceAll("/", "-")}${label ? `-${label}` : ""}.png`)
   );
+  const screenshot = (label) => fern.screenshot(screenshotPath(label));
   try {
+    await (server ?? site).admit(context);
     if (fern.touch) await page.addInitScript(hideDevicePixelBox);
     if (scenario.seeded) {
       await page.addInitScript((encoded) => {
@@ -75,7 +89,7 @@ async function runCase(browser, url, seed, { name, scenario, size, theme }) {
       }, seed);
     }
     if (!scenario.opensPage) await fern.open(url);
-    await scenario.run({ fern, screenshot, size, url });
+    await scenario.run({ fern, screenshot, screenshotPath, size, url, server, context });
     fern.assertHealthy();
   } catch (error) {
     await screenshot("failed").catch(() => {});
@@ -83,40 +97,57 @@ async function runCase(browser, url, seed, { name, scenario, size, theme }) {
     throw new Error([error.stack, ...problems].join("\n"));
   } finally {
     await context.close();
+    await server?.close();
   }
 }
 
 const cases = (await loadScenarios())
-  .flatMap((scenario) => (scenario.sizes ?? Object.keys(SIZES)).flatMap((size) => THEMES.map((theme) => ({
+  .flatMap((scenario) => (scenario.sizes ?? Object.keys(SIZES)).flatMap((size) => (scenario.themes ?? THEMES).map((theme) => ({
     name: `${scenario.name}/${size}/${theme}`, scenario, size, theme,
   }))))
+  .filter(({ scenario }) => !(options.url && scenario.localOnly))
   .filter(({ name }) => filters.length === 0 || filters.some((filter) => name.includes(filter)));
 if (cases.length === 0) {
   console.error(`No scenario matches ${filters.join(" ")}`);
   process.exit(2);
 }
 
+/** Every scenario that syncs gets a server of its own. */
+async function serveLocally() {
+  const { url, close } = await serveDirectory(options.dist);
+  return {
+    url,
+    close,
+    async admit() {},
+    startCase: () => startLocalServer({ dist: options.dist, serverBinary: options.server, peerBinary: options.peer }),
+  };
+}
+
 await mkdir(options.screenshots, { recursive: true });
 const seed = await readSeed(options.seed);
-const server = await serveDirectory(options.dist);
+const site = options.url ? connectRemoteServer(options.url, options.peer) : await serveLocally();
 const browser = await chromium.launch({ channel: "chromium", args: CHROMIUM_FLAGS });
 let failures = 0;
-const pending = [...cases];
-async function runPending() {
+async function runPending(pending) {
   const testCase = pending.shift();
   if (!testCase) return;
   const started = Date.now();
   try {
-    await runCase(browser, server.url, seed, testCase);
+    await runCase(browser, site, seed, testCase);
     console.log(`ok    ${testCase.name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failures += 1;
     console.error(`FAIL  ${testCase.name}\n${error.message}`);
   }
-  await runPending();
+  await runPending(pending);
 }
-await Promise.all(Array.from({ length: PARALLEL_CASES }, runPending));
+// On a shared server, scenarios that sync would see each other's edits.
+const [oneByOne, together] = [true, false].map((alone) => (
+  cases.filter(({ scenario }) => alone === Boolean(options.url && scenario.syncs))
+));
+await Promise.all(Array.from({ length: PARALLEL_CASES }, () => runPending(together)));
+await runPending(oneByOne);
 await browser.close();
-server.close();
+site.close?.();
 console.log(`${cases.length - failures} of ${cases.length} passed. Screenshots: ${options.screenshots}`);
 process.exitCode = failures ? 1 : 0;

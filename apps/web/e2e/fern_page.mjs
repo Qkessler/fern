@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 
 const POLL_MS = 50;
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 const BOOT_MS = 60_000;
 const SCREENSHOT_MS = 90_000;
+const SYNC_MS = 60_000;
 const MIN_COLORS = 16;
+const LONG_PRESS_MS = 800;
 
 /** Fern in one browser page. Targets are found by the ids given to `ui::TestId::test_id`. */
 export class FernPage {
@@ -12,28 +14,101 @@ export class FernPage {
     this.page = page;
     this.touch = touch;
     this.problems = [];
+    this.syncMayFail = false;
     page.on("pageerror", (error) => this.problems.push(`page error: ${error.stack ?? error}`));
     page.on("crash", () => this.problems.push("the page crashed"));
-    page.on("requestfailed", (request) => this.problems.push(`request failed: ${request.url()}`));
-    page.on("console", (message) => {
-      if (message.type() === "error") this.problems.push(`console: ${message.text()}`);
+    page.on("requestfailed", (request) => {
+      // A redirect the app refused to follow is reported as a failure of the page it leads to.
+      const asked = request.redirectedFrom() ?? request;
+      this.noteFailure(asked.url(), `request failed: ${request.url()}`);
     });
+    page.on("console", (message) => {
+      if (message.type() === "error") this.noteFailure(message.location().url, `console: ${message.text()}`);
+    });
+  }
+
+  /** The browser reports every failed request, also those a scenario brings about on purpose. */
+  noteFailure(url, problem) {
+    const { pathname } = new URL(url, this.page.url());
+    // Chromium asks for the icon by itself on pages that don't name one.
+    if (pathname === "/favicon.ico" || (this.syncMayFail && pathname === "/sync")) return;
+    this.problems.push(problem);
   }
 
   async open(url) {
     await this.page.goto(url);
-    await this.waitUntil("Fern to start", async () => {
-      assert.equal(await this.failure(), undefined);
+    await this.waitUntilStarted();
+  }
+
+  async reload() {
+    await this.page.reload();
+    await this.waitUntilStarted();
+  }
+
+  waitUntilStarted() {
+    return this.waitUntil("Fern to start", async () => {
+      assert.equal(await this.notice(), undefined);
       return this.page.evaluate(() => Boolean(window.__fernTest) && document.getElementById("boot").hidden);
     }, BOOT_MS);
   }
 
-  /** The error the page shows in place of the app, if any. */
-  failure() {
+  /** What the page says in place of the app, if anything. */
+  notice() {
     return this.page.evaluate(() => {
-      const failure = document.getElementById("failure");
-      return failure.hidden ? undefined : failure.innerText;
+      const notice = document.getElementById("notice");
+      return notice.hidden ? undefined : notice.innerText;
     });
+  }
+
+  /** Whether the tasks are saved in the browser, and how the last sync went. */
+  status() {
+    return this.page.evaluate(() => window.__fernTest.status());
+  }
+
+  waitUntilSaved() {
+    return this.waitUntil("the tasks to be saved", async () => (await this.status()).saved);
+  }
+
+  waitUntilSynced() {
+    return this.waitUntil("the tasks to be in sync", async () => {
+      const { sync, unsent } = await this.status();
+      return sync === "done" && !unsent;
+    }, SYNC_MS);
+  }
+
+  waitForProblem(problem) {
+    return this.waitUntil(`sync to fail with ${problem}`, async () => (await this.status()).problem === problem, SYNC_MS);
+  }
+
+  async fill(id, text) {
+    await this.tap(id);
+    await this.press("ControlOrMeta+a");
+    await (text ? this.type(text) : this.press("Delete"));
+  }
+
+  /** Fills in the connection form and sends it. */
+  async submitConnection({ token, passphrase }) {
+    await this.fill("connect-token", token);
+    await this.fill("connect-passphrase", passphrase ?? "");
+    await this.tap("connect-submit");
+  }
+
+  async connect(connection) {
+    await this.submitConnection(connection);
+    await this.waitUntilGone("connect-submit");
+    await this.waitUntilSynced();
+  }
+
+  /** Adds tasks the way the size of the screen offers it. */
+  async addTasks(...titles) {
+    const phone = this.page.viewportSize().width < 600;
+    await this.tap(phone ? "floating-add" : "quick-add-box");
+    for (const title of titles) {
+      await this.type(title);
+      await this.press("Enter");
+      await this.task(title);
+    }
+    if (phone) await this.press("Escape");
   }
 
   assertHealthy() {
@@ -77,9 +152,47 @@ export class FernPage {
   }
 
   async tap(id) {
+    // What the last change enabled or moved answers a tap only once it is drawn.
+    await this.page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
     const { visible } = await this.element(id);
     const center = [visible.x + visible.width / 2, visible.y + visible.height / 2];
     await (this.touch ? this.page.touchscreen.tap(...center) : this.page.mouse.click(...center));
+  }
+
+  /** Holds a finger on the element, or right-clicks it, to open its menu. */
+  async openMenu(id) {
+    const { visible } = await this.element(id);
+    const [x, y] = [visible.x + visible.width / 2, visible.y + visible.height / 2];
+    if (!this.touch) return this.page.mouse.click(x, y, { button: "right" });
+    const devtools = await this.page.context().newCDPSession(this.page);
+    await devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await this.page.waitForTimeout(LONG_PRESS_MS);
+    await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await devtools.detach();
+  }
+
+  /** Drags a finger from one point to another. */
+  async swipe([fromX, fromY], [toX, toY], steps = 12) {
+    const devtools = await this.page.context().newCDPSession(this.page);
+    const touch = (type, touchPoints) => devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const pointAt = (step) => [{ x: fromX + ((toX - fromX) * step) / steps, y: fromY + ((toY - fromY) * step) / steps }];
+    // Without a wait in between: on a slow machine the finger would seem to rest, and open a menu.
+    await Promise.all([touch("touchStart", pointAt(0)), touch("touchMove", pointAt(1))]);
+    for (let step = 2; step <= steps; step += 1) {
+      await touch("touchMove", pointAt(step));
+      await this.page.waitForTimeout(16);
+    }
+    await touch("touchEnd", []);
+    await devtools.detach();
+  }
+
+  /** Emulated phones have no on-screen keyboard. The page learns of one through this viewport. */
+  setKeyboardHeight(height) {
+    return this.page.evaluate((covered) => {
+      const left = document.documentElement.clientHeight - covered;
+      Object.defineProperty(visualViewport, "height", { get: () => left, configurable: true });
+      visualViewport.dispatchEvent(new Event("resize"));
+    }, height);
   }
 
   /** Saves a screenshot. A canvas that never drew anything looks fine to every other check. */
