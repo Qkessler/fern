@@ -26,7 +26,7 @@ use gpui::{
     Render, SharedString, Subscription, Window, canvas, div, px, relative,
 };
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, popover};
+use ui::{InputMode, Placement, PopoverAttachment, WidthClass, popover};
 
 use crate::timeline_canvas::{
     GlyphCache, LifeClockPalette, TimelineCacheState, render_timeline_canvas,
@@ -577,10 +577,15 @@ impl LifeClockView {
     ) -> impl IntoElement {
         let (age_heading, age_subtitle) = self.age_header_strings(locale, strings, now);
         let (quote_display, quote_author) = self.quote_header_strings(locale);
+        let compact = WidthClass::of(window) == WidthClass::Compact;
+        let touch = InputMode::of(cx).is_touch();
+        let text = |mouse: f32, touch_size: f32| px(if touch { touch_size } else { mouse });
+        // The help button has a row of its own where it would take the quote's place.
+        let top = header_top(window, cx) + if compact { touch_size(px(28.), cx) } else { px(0.) };
 
         h_flex()
             .absolute()
-            .top(header_top(window, cx))
+            .top(top)
             .left_0()
             .right_0()
             .w_full()
@@ -591,12 +596,11 @@ impl LifeClockView {
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .pl(px(52.))
-                    .pr(px(36.))
+                    .map(|el| if compact { el.px(px(6.)) } else { el.pl(px(52.)).pr(px(36.)) })
                     .child(
                         v_flex()
                             .id("life-clock-age")
-                            .debug_selector(|| "life-clock-age".to_owned())
+                            .test_id(|| "life-clock-age".to_owned())
                             .w(px(340.))
                             .max_w_full()
                             .gap(px(2.))
@@ -605,21 +609,22 @@ impl LifeClockView {
                             .py_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.age_heading.opacity(0.08)))
+                            .active(|s| s.bg(palette.age_heading.opacity(0.16)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_popover(cx);
                             }))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.))
+                                    .text_size(text(12.5, 15.))
+                                    .line_height(text(17., 21.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(palette.age_heading)
                                     .child(age_heading),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .line_height(px(17.))
+                                    .text_size(text(12., 14.))
+                                    .line_height(text(17., 20.))
                                     .text_color(palette.age_value)
                                     .child(age_subtitle),
                             ),
@@ -629,12 +634,11 @@ impl LifeClockView {
                 div()
                     .w(relative(0.5))
                     .flex_none()
-                    .pl(px(18.))
-                    .pr(px(148.))
+                    .map(|el| if compact { el.px(px(6.)) } else { el.pl(px(18.)).pr(px(if touch { 76. } else { 148. })) })
                     .child(
                         v_flex()
                             .id("life-clock-quote")
-                            .debug_selector(|| "life-clock-quote".to_owned())
+                            .test_id(|| "life-clock-quote".to_owned())
                             .max_w(px(330.))
                             .gap(px(4.))
                             .rounded(px(6.))
@@ -642,22 +646,23 @@ impl LifeClockView {
                             .py_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.quote_text.opacity(0.05)))
+                            .active(|s| s.bg(palette.quote_text.opacity(0.10)))
                             .tooltip(Tooltip::text(strings.life_clock_quote_hint))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cycle_quote(cx);
                             }))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.5))
+                                    .text_size(text(12.5, 15.))
+                                    .line_height(text(17.5, 21.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.quote_text)
                                     .child(quote_display),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .line_height(px(16.))
+                                    .text_size(text(11.5, 13.))
+                                    .line_height(text(16., 18.))
                                     .text_color(palette.quote_author)
                                     .child(quote_author),
                             ),
@@ -683,7 +688,7 @@ impl LifeClockView {
             .absolute()
             .top(header_top(window, cx))
             .left(px(14.))
-            .debug_selector(|| "life-clock-sidebar-toggle".to_owned())
+            .test_id(|| "life-clock-sidebar-toggle".to_owned())
             .child(
                 IconButton::new("life-clock-sidebar-toggle", IconName::PanelLeft)
                     .size(px(28.))
@@ -711,14 +716,14 @@ impl LifeClockView {
         div()
             .absolute()
             .top(header_top(window, cx))
-            .right(px(16.))
+            .right(px(if WidthClass::of(window) == WidthClass::Compact { 6. } else { 16. }))
             .child(
                 div()
                     .relative()
                     .child(
                         div()
                             .relative()
-                            .debug_selector(|| "life-clock-help-button".to_owned())
+                            .test_id(|| "life-clock-help-button".to_owned())
                             .child(
                                 IconButton::new(
                                     "life-clock-help-button",
@@ -762,6 +767,10 @@ impl LifeClockView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors();
+        let touch = InputMode::of(cx).is_touch();
+        let text = |mouse: f32, touch_size: f32| px(if touch { touch_size } else { mouse });
+        let label = if touch { LabelSize::Default } else { LabelSize::Small };
+        let caption = if touch { LabelSize::Small } else { LabelSize::XSmall };
         let border_color = if self.invalid_date {
             cx.theme().status().error
         } else {
@@ -771,8 +780,8 @@ impl LifeClockView {
         let parts = BirthDatePart::ordered(strings, cx);
 
         popover(cx)
-            .debug_selector(|| "life-clock-popover".to_owned())
-            .w(px(280.))
+            .test_id(|| "life-clock-popover".to_owned())
+            .w(px(if touch { 340. } else { 280. }))
             .p_3()
             .gap_3()
             .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -793,8 +802,8 @@ impl LifeClockView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
+                            .text_size(text(12., 14.))
+                            .line_height(text(17., 20.))
                             .text_color(colors.text_muted)
                             .child(strings.life_clock_about_body),
                     ),
@@ -809,13 +818,13 @@ impl LifeClockView {
                             .items_center()
                             .child(
                                 Label::new(strings.life_clock_birth_date)
-                                    .size(LabelSize::Small)
+                                    .size(label)
                                     .weight(FontWeight::MEDIUM),
                             )
                             .when(self.birth_date.is_some(), |el| {
                                 el.child(
                                     div()
-                                        .debug_selector(|| "life-clock-clear-birth".to_owned())
+                                        .test_id(|| "life-clock-clear-birth".to_owned())
                                         .child(
                                             Button::new("life-clock-clear-birth", strings.clear)
                                                 .variant(ButtonVariant::Ghost)
@@ -837,13 +846,13 @@ impl LifeClockView {
                                 .when(part != BirthDatePart::Year, |el| el.flex_1().min_w_0())
                                 .child(
                                     Label::new(part.label(strings))
-                                        .size(LabelSize::XSmall)
+                                        .size(caption)
                                         .color(Color::Muted),
                                 )
                                 .child(
                                     div()
-                                        .debug_selector(move || selector.to_owned())
-                                        .h(px(28.))
+                                        .test_id(move || selector.to_owned())
+                                        .h(touch_size(px(28.), cx))
                                         .px_2()
                                         .flex()
                                         .items_center()
@@ -851,7 +860,7 @@ impl LifeClockView {
                                         .bg(colors.surface_background)
                                         .border_1()
                                         .border_color(border_color)
-                                        .text_size(px(13.))
+                                        .text_size(text(13., 16.))
                                         .child(input),
                                 )
                         })),
@@ -859,10 +868,10 @@ impl LifeClockView {
                     .when(self.invalid_date, |el| {
                         el.child(
                             div()
-                                .debug_selector(|| "life-clock-invalid-date".to_owned())
+                                .test_id(|| "life-clock-invalid-date".to_owned())
                                 .child(
                                     Label::new(strings.life_clock_invalid_date)
-                                        .size(LabelSize::XSmall)
+                                        .size(caption)
                                         .color(Color::Error),
                                 ),
                         )
@@ -874,12 +883,12 @@ impl LifeClockView {
                     .gap_1p5()
                     .child(
                         Label::new(strings.life_clock_palette)
-                            .size(LabelSize::Small)
+                            .size(label)
                             .weight(FontWeight::MEDIUM),
                     )
                     .child(
                         div()
-                            .debug_selector(|| "life-clock-palette-tabs".to_owned())
+                            .test_id(|| "life-clock-palette-tabs".to_owned())
                             .w_full()
                             .child(
                                 SegmentedTabs::new()
@@ -913,8 +922,8 @@ impl LifeClockView {
             )
             .child(
                 div()
-                    .text_size(px(11.5))
-                    .line_height(px(16.))
+                    .text_size(text(11.5, 13.))
+                    .line_height(text(16., 18.))
                     .text_color(colors.text_muted)
                     .child(strings.life_clock_quote_hint),
             )
@@ -970,7 +979,9 @@ impl Render for LifeClockView {
                 ))
             })
             .child(self.render_header(locale, strings, palette, now, window, cx))
-            .child(self.render_sidebar_toggle(strings, palette, window, cx))
+            .when(WidthClass::of(window) != WidthClass::Compact, |el| {
+                el.child(self.render_sidebar_toggle(strings, palette, window, cx))
+            })
             .child(self.render_help_corner(strings, palette, window, cx))
     }
 }

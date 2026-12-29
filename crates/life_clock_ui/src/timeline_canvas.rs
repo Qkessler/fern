@@ -12,6 +12,7 @@ use gpui::{
     App, Bounds, ContentMask, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextAlign,
     TextRun, Window, canvas, fill, point, px, rgb,
 };
+use ui::WidthClass;
 use ui::prelude::*;
 
 use crate::LifeClockPaletteMode;
@@ -206,6 +207,9 @@ const MAX_GLYPH_CACHE_ENTRIES: usize = 1024;
 const BOTTOM_MARGIN_PX: f32 = 18.0;
 const HEADER_EXTRA_RESERVE_PX: f32 = 120.0;
 const REFERENCE_WIDTH_PX: f32 = 1760.0;
+/// Narrower windows show fewer numbers of each row rather than ones too small to read.
+const MEDIUM_REFERENCE_WIDTH_PX: f32 = 960.0;
+const COMPACT_REFERENCE_WIDTH_PX: f32 = 480.0;
 const MIN_SCALE: f32 = 0.42;
 const MAX_SCALE: f32 = 1.45;
 
@@ -285,12 +289,20 @@ fn color_to_u32(color: Hsla) -> u32 {
     (r << 24) | (g << 16) | (b << 8) | a
 }
 
-fn compute_scale(width: f32, height: f32, title_bar_h: f32) -> f32 {
+fn reference_width(width_class: WidthClass) -> f32 {
+    match width_class {
+        WidthClass::Compact => COMPACT_REFERENCE_WIDTH_PX,
+        WidthClass::Medium => MEDIUM_REFERENCE_WIDTH_PX,
+        WidthClass::Expanded => REFERENCE_WIDTH_PX,
+    }
+}
+
+fn compute_scale(width: f32, height: f32, title_bar_h: f32, reference_width: f32) -> f32 {
     let header_reserve = title_bar_h + HEADER_EXTRA_RESERVE_PX;
     let avail_h = (height - header_reserve - BOTTOM_MARGIN_PX).max(1.0);
     let target_h = (height * 0.48).min(avail_h);
     let scale_h = target_h / TOTAL_BASE_HEIGHT;
-    let scale_w = width / REFERENCE_WIDTH_PX;
+    let scale_w = width / reference_width;
     scale_h.min(scale_w).clamp(MIN_SCALE, MAX_SCALE)
 }
 
@@ -480,6 +492,7 @@ pub(crate) fn render_timeline_canvas(
             .max(desktop_common::layout::sidebar_top_inset(window, cx) - px(14.)),
     );
     let ltag = locale_tag(locale);
+    let reference_width = reference_width(WidthClass::of(window));
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
@@ -516,7 +529,7 @@ pub(crate) fn render_timeline_canvas(
             };
 
             // 2. Compute responsive row metrics anchored to the bottom edge.
-            let scale = compute_scale(width, height, title_bar_h);
+            let scale = compute_scale(width, height, title_bar_h, reference_width);
             let total_h = TOTAL_BASE_HEIGHT * scale;
             let mut cursor_y = (f32::from(bounds.bottom()) - BOTTOM_MARGIN_PX - total_h)
                 .max(f32::from(bounds.top()) + 4.0);
@@ -622,14 +635,18 @@ mod tests {
 
     #[test]
     fn responsive_scale_clamps_smoothly_across_window_sizes() {
-        assert!((compute_scale(1760.0, 1080.0, 32.0) - 1.0).abs() < 1e-4);
-        assert_eq!(compute_scale(300.0, 200.0, 32.0), MIN_SCALE);
-        assert_eq!(compute_scale(4000.0, 2500.0, 32.0), MAX_SCALE);
+        assert!((compute_scale(1760.0, 1080.0, 32.0, REFERENCE_WIDTH_PX) - 1.0).abs() < 1e-4);
+        assert_eq!(compute_scale(300.0, 200.0, 32.0, REFERENCE_WIDTH_PX), MIN_SCALE);
+        assert_eq!(compute_scale(4000.0, 2500.0, 32.0, REFERENCE_WIDTH_PX), MAX_SCALE);
         // At 1922x1140, ~6 years remain visible with generous upper breathing space.
-        let qa_scale = compute_scale(1922.0, 1140.0, 32.0);
+        assert!(compute_scale(390.0, 784.0, 0.0, REFERENCE_WIDTH_PX) < 0.45, "a phone's rows would be tiny");
+        assert!(compute_scale(390.0, 784.0, 0.0, COMPACT_REFERENCE_WIDTH_PX) > 0.8);
+        assert!(compute_scale(772.0, 1180.0, 0.0, MEDIUM_REFERENCE_WIDTH_PX) > 0.8);
+
+        let qa_scale = compute_scale(1922.0, 1140.0, 32.0, REFERENCE_WIDTH_PX);
         assert!(qa_scale > 1.0 && qa_scale < 1.15, "unexpected qa scale: {qa_scale}");
-        assert!(compute_scale(1000.0, 500.0, 32.0) > MIN_SCALE);
-        assert!(compute_scale(1000.0, 500.0, 32.0) < 1.0);
+        assert!(compute_scale(1000.0, 500.0, 32.0, REFERENCE_WIDTH_PX) > MIN_SCALE);
+        assert!(compute_scale(1000.0, 500.0, 32.0, REFERENCE_WIDTH_PX) < 1.0);
     }
 
     #[test]

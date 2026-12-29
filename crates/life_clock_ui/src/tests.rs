@@ -460,3 +460,27 @@ fn new_inactive_preserves_palette_mode_and_defers_birth_date_until_activated(
         assert_eq!(v.year_input.read(cx).text(), "1998");
     });
 }
+
+#[gpui::test]
+fn a_phone_drops_the_sidebar_button_and_keeps_the_header_apart(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    cx.update(|cx| {
+        theme::init(cx);
+        ui::InputMode::Touch.set(cx);
+    });
+    let (_, cx) = cx.add_window_view(|_, cx| LifeClockView::new(store, cx));
+    cx.simulate_resize(size(px(390.), px(784.)));
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("life-clock-sidebar-toggle").is_none());
+    let help = cx.debug_bounds("life-clock-help-button").unwrap();
+    let age = cx.debug_bounds("life-clock-age").unwrap();
+    let quote = cx.debug_bounds("life-clock-quote").unwrap();
+    assert!(help.bottom() <= age.top() && help.bottom() <= quote.top());
+    assert!(age.right() <= px(195.) && quote.left() >= px(195.) && quote.right() <= px(390.));
+
+    cx.simulate_click(age.center(), Modifiers::default());
+    let year = cx.debug_bounds("life-clock-birth-year").unwrap();
+    assert!(year.size.height >= ui::adaptive::TOUCH_TARGET);
+    assert!(cx.debug_bounds("bottom-sheet").is_some());
+}
