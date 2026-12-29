@@ -168,7 +168,15 @@ impl_workspace_section!(
     MatrixView,
     CountdownView,
     LifeClockView,
-    HabitView,
+    HabitView {
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |habits, cx| habits.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |habits, cx| habits.go_home(window, cx));
+        }
+    },
     FocusView {
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
             self.update(cx, |focus, cx| focus.go_back(window, cx))
