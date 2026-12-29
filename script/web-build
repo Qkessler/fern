@@ -34,7 +34,8 @@ case "$out" in
   /*) ;;
   *) out="$PWD/$out" ;;
 esac
-if [ -n "$(ls -A "$out" 2>/dev/null)" ] && ! ls "$out"/app-*/fern_web.js >/dev/null 2>&1; then
+# Empty directories are fine: CI's cache restores target/ with its files removed.
+if [ -d "$out" ] && [ -n "$(find "$out/" ! -type d -print -quit)" ] && ! ls "$out"/app-*/fern_web.js >/dev/null 2>&1; then
   echo "$out isn't an earlier web build; refusing to replace it." >&2
   exit 1
 fi
