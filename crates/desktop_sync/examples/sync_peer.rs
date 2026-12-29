@@ -12,6 +12,8 @@
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db add-habit "Drink water"
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db check-in <habit id>
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db list-habits
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db add-countdown "Lisbon" 2027-05-01
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db countdowns
 //! ```
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,7 +24,7 @@ use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
 use fern_core::focus::FocusSession;
 use fern_core::habit::Habit;
 use fern_core::sync::SyncConfig;
-use fern_core::{Id, Store, Task};
+use fern_core::{Countdown, CountdownKind, Id, Store, Task};
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
@@ -39,6 +41,9 @@ commands:
   add-habit NAME   add a daily habit
   check-in ID      check in a habit for today
   list-habits      list every habit with the days it was done on
+  add-countdown NAME DATE
+                   add a countdown to a day such as 2027-05-01
+  countdowns       list every countdown
 
 environment variables for sync:
   FERN_PEER_URL                   server address (required)
@@ -68,6 +73,11 @@ fn main() -> Result<()> {
             let habits = store.habits()?;
             habits.iter().map(|habit| habit_json(&store, habit)).collect::<Result<_>>()?
         }
+        ["add-countdown", name, date] => {
+            let date = date.parse().with_context(|| format!("{date} is not a date"))?;
+            countdown_json(&store.add_countdown(name, date, CountdownKind::Countdown)?)
+        }
+        ["countdowns"] => store.countdowns()?.iter().map(countdown_json).collect(),
         _ => bail!("{USAGE}"),
     };
     println!("{answer}");
@@ -112,6 +122,15 @@ fn session_json(session: &FocusSession) -> Value {
         "title": session.title,
         "startedAt": session.started_at,
         "endedAt": session.ended_at,
+    })
+}
+
+fn countdown_json(countdown: &Countdown) -> Value {
+    json!({
+        "id": countdown.id.to_string(),
+        "name": countdown.name,
+        "date": countdown.date.to_string(),
+        "archived": countdown.archived,
     })
 }
 

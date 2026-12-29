@@ -128,12 +128,26 @@ fn snapshot(store: &Store) -> anyhow::Result<Value> {
             "checkins": checkins,
         }));
     }
+    let countdowns: Vec<_> = store
+        .countdowns()?
+        .into_iter()
+        .map(|countdown| {
+            json!({
+                "id": countdown.id,
+                "name": countdown.name,
+                "kind": countdown.kind.as_str(),
+                "date": countdown.date.to_string(),
+                "archived": countdown.archived,
+            })
+        })
+        .collect();
     Ok(json!({
         "tasks": tasks,
         "lists": lists,
         "focusSessions": focus_sessions,
         "focusTimers": focus_timers,
         "habits": habits,
+        "countdowns": countdowns,
     }))
 }
 
