@@ -3,9 +3,15 @@
 #[cfg(target_arch = "wasm32")]
 mod app;
 #[cfg(target_arch = "wasm32")]
+mod attention_bar;
+#[cfg(target_arch = "wasm32")]
 mod connect_form;
 #[cfg(target_arch = "wasm32")]
+mod connection;
+#[cfg(target_arch = "wasm32")]
 mod page;
+#[cfg(target_arch = "wasm32")]
+mod reminders;
 #[cfg(target_arch = "wasm32")]
 mod shell;
 #[cfg(target_arch = "wasm32")]
@@ -13,7 +19,7 @@ mod storage;
 #[cfg(target_arch = "wasm32")]
 mod sync;
 #[cfg(target_arch = "wasm32")]
-mod sync_bar;
+mod sync_state;
 #[cfg(all(target_arch = "wasm32", feature = "test-hooks"))]
 mod test_hooks;
 

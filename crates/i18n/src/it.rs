@@ -714,6 +714,7 @@ pub const IT: Strings = Strings {
     web_passphrase_wrong: "Questa passphrase non apre i dati sul server.",
     web_passphrase_unused: "I dati su questo server non sono cifrati. Lascia vuota la passphrase.",
     web_sync_off: "La sincronizzazione è disattivata",
+    web_change_connection: "Modifica token o passphrase",
     web_save_failed: "Impossibile salvare le modifiche in questo browser: {error}",
     input_box_setting: "Campo di inserimento",
     input_box_simple: "Semplice",

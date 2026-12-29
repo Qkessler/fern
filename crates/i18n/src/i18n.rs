@@ -851,6 +851,7 @@ pub struct Strings {
     pub web_passphrase_wrong: &'static str,
     pub web_passphrase_unused: &'static str,
     pub web_sync_off: &'static str,
+    pub web_change_connection: &'static str,
     pub web_save_failed: &'static str,
     pub input_box_setting: &'static str,
     pub input_box_simple: &'static str,

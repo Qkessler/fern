@@ -30,8 +30,10 @@ Fern uses a layered Cargo workspace so crates compile in parallel and edits to o
   - `crates/summary_ui`
   - `crates/things_ui` is retained for compatibility and tests. The desktop shell has no Things screen.
   - `crates/todo_ui` embeds `summary_ui` and uses shared controls from `task_ui`.
+- **App Shell**
+  - `crates/app_shell`: the sections, the sidebar or the bottom tabs, search, notifications and what one screen asks of another. The desktop and the browser both mount `AppShell`. It asks the platform through `ShellPlatform` and the window around it through `ShellEvent`.
 - **Thin Binaries**
-  - `apps/desktop` (`fern_desktop`): profile startup and recovery (`profile.rs`) and the thin window shell (`main.rs`, `app_view.rs`, `sidebar.rs`, `title_bar.rs`, `settings_window.rs`, `quick_add_window.rs`, `reminders.rs`, `hotkeys.rs`, `tray.rs`, `updater.rs`).
+  - `apps/desktop` (`fern_desktop`): profile startup and recovery (`profile.rs`) and the thin window shell (`main.rs`, `app_view.rs`, `title_bar.rs`, `settings_window.rs`, `quick_add_window.rs`, `reminders.rs`, `hotkeys.rs`, `tray.rs`, `updater.rs`).
   - `apps/cli` (`fern_cli`): lightweight CLI (`fern-cli`) for tasks, search, JSON output, and silent IPC reload.
   - `apps/server` (`fern_server`): optional self-hosted HTTP sync server (Protocol v3).
   - `apps/web` (`fern_web`): thin browser shell for wasm32. Build with `script/web-build`, verify with `script/verify-web` (see `docs/architecture.md`).
@@ -39,7 +41,7 @@ Fern uses a layered Cargo workspace so crates compile in parallel and edits to o
 ### Strict Architectural Rules
 1. **Keep `apps/desktop` thin.** Put feature UI code in its corresponding `crates/<feature>_ui` crate (or create a new crate if adding a major section). Never dump large new views into `apps/desktop`.
 2. **Feature screens use shared `task_ui` controls.** The sole feature-to-feature dependency is `todo_ui -> summary_ui`. Run `python3 script/check-architecture` to check these boundaries.
-   - Wire cross-view actions via GPUI `EventEmitter` + `cx.subscribe` / `cx.subscribe_in` in `apps/desktop/src/app_view.rs`.
+   - Wire cross-view actions via GPUI `EventEmitter` + `cx.subscribe` / `cx.subscribe_in` in `crates/app_shell/src/app_shell.rs`.
    - Use shared globals/callbacks in `desktop_common` (such as `DataVersion` for cross-window refresh and `StickyOpener` for opening sticky notes) rather than importing another feature crate.
 3. **New crate conventions:**
    - Use `[lib] path = "src/<crate_name>.rs"` (no `mod.rs` files).

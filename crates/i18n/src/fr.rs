@@ -714,6 +714,7 @@ pub const FR: Strings = Strings {
     web_passphrase_wrong: "Cette phrase secrète n’ouvre pas les données du serveur.",
     web_passphrase_unused: "Les données de ce serveur ne sont pas chiffrées. Laissez la phrase secrète vide.",
     web_sync_off: "La synchronisation est désactivée",
+    web_change_connection: "Modifier le jeton ou la phrase secrète",
     web_save_failed: "Impossible d’enregistrer les modifications dans ce navigateur : {error}",
     input_box_setting: "Champ de saisie",
     input_box_simple: "Simple",

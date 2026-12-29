@@ -714,6 +714,7 @@ pub const JA: Strings = Strings {
     web_passphrase_wrong: "このパスフレーズではサーバーのデータを開けません。",
     web_passphrase_unused: "このサーバーのデータは暗号化されていません。パスフレーズは空のままにしてください。",
     web_sync_off: "同期はオフです",
+    web_change_connection: "トークンまたはパスフレーズを変更",
     web_save_failed: "このブラウザーに変更を保存できません: {error}",
     input_box_setting: "入力欄の表示",
     input_box_simple: "シンプル",

@@ -1946,6 +1946,7 @@ name = "fern_web"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "app_shell",
  "assets",
  "chrono",
  "desktop_common",
@@ -1957,8 +1958,8 @@ dependencies = [
  "gpui_platform",
  "js-sys",
  "serde_json",
+ "settings_ui",
  "theme",
- "todo_ui",
  "ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",

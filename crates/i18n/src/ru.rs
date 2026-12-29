@@ -720,6 +720,7 @@ pub static RU: Strings = Strings {
     web_passphrase_wrong: "Эта кодовая фраза не подходит к данным на сервере.",
     web_passphrase_unused: "Данные на сервере не зашифрованы. Оставьте кодовую фразу пустой.",
     web_sync_off: "Синхронизация выключена",
+    web_change_connection: "Изменить токен или кодовую фразу",
     web_save_failed: "Не удаётся сохранить изменения в этом браузере: {error}",
     input_box_setting: "Вид поля ввода",
     input_box_simple: "Простое",

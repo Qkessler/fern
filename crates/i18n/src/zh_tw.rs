@@ -713,6 +713,7 @@ pub const ZH_TW: Strings = Strings {
     web_passphrase_wrong: "此密語無法解密伺服器上的資料。",
     web_passphrase_unused: "此伺服器上的資料未加密。請將密語留空。",
     web_sync_off: "同步已關閉",
+    web_change_connection: "變更權杖或密語",
     web_save_failed: "無法在此瀏覽器中儲存變更：{error}",
     input_box_setting: "輸入框樣式",
     input_box_simple: "精簡模式",

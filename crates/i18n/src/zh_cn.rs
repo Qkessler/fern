@@ -713,6 +713,7 @@ pub static ZH_CN: Strings = Strings {
     web_passphrase_wrong: "此口令无法解密服务器上的数据。",
     web_passphrase_unused: "此服务器上的数据未加密。请将口令留空。",
     web_sync_off: "同步已关闭",
+    web_change_connection: "更改令牌或口令",
     web_save_failed: "无法在此浏览器中保存更改：{error}",
     input_box_setting: "输入框样式",
     input_box_simple: "简洁模式",

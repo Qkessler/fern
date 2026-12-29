@@ -714,6 +714,7 @@ pub const KO: Strings = Strings {
     web_passphrase_wrong: "이 암호 구문으로 서버의 데이터를 열 수 없습니다.",
     web_passphrase_unused: "이 서버의 데이터는 암호화되어 있지 않습니다. 암호 구문을 비워 두세요.",
     web_sync_off: "동기화가 꺼져 있습니다",
+    web_change_connection: "토큰 또는 암호 구문 변경",
     web_save_failed: "이 브라우저에 변경 사항을 저장할 수 없습니다: {error}",
     input_box_setting: "입력창 설정",
     input_box_simple: "간단히",

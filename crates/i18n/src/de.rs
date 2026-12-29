@@ -714,6 +714,7 @@ pub const DE: Strings = Strings {
     web_passphrase_wrong: "Diese Passphrase passt nicht zu den Daten auf dem Server.",
     web_passphrase_unused: "Die Daten auf diesem Server sind nicht verschlüsselt. Lass die Passphrase leer.",
     web_sync_off: "Synchronisierung ist aus",
+    web_change_connection: "Token oder Passphrase ändern",
     web_save_failed: "Änderungen können in diesem Browser nicht gespeichert werden: {error}",
     input_box_setting: "Eingabefeld",
     input_box_simple: "Einfach",

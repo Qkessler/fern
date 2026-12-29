@@ -714,6 +714,7 @@ pub const TR: Strings = Strings {
     web_passphrase_wrong: "Bu parola cümlesi sunucudaki verileri açmıyor.",
     web_passphrase_unused: "Bu sunucudaki veriler şifreli değil. Parola cümlesini boş bırak.",
     web_sync_off: "Eşitleme kapalı",
+    web_change_connection: "Belirteci veya parola cümlesini değiştir",
     web_save_failed: "Değişiklikler bu tarayıcıya kaydedilemiyor: {error}",
     input_box_setting: "Giriş Kutusu Ayarı",
     input_box_simple: "Basit",

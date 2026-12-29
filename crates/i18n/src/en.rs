@@ -714,6 +714,7 @@ pub static EN: Strings = Strings {
     web_passphrase_wrong: "This passphrase doesn’t open the data on the server.",
     web_passphrase_unused: "The data on this server isn’t encrypted. Leave the passphrase empty.",
     web_sync_off: "Sync is off",
+    web_change_connection: "Change token or passphrase",
     web_save_failed: "Changes can’t be saved in this browser: {error}",
     input_box_setting: "Input Box Setting",
     input_box_simple: "Simple",

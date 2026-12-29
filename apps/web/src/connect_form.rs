@@ -22,13 +22,16 @@ pub struct ConnectForm {
     passphrase: Entity<TextInput>,
     problem: Option<Problem>,
     connecting: Option<Task<()>>,
+    /// Whether it changes a connection rather than making the first one.
+    changes: bool,
     _inputs: Vec<Subscription>,
 }
 
 impl ConnectForm {
     pub fn new(sync: Entity<Sync>, problem: Option<Problem>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let saved = sync.read(cx).config().unwrap_or_default();
-        let SyncConfig { token, passphrase, .. } = saved;
+        let saved = sync.read(cx).config();
+        let changes = saved.is_some();
+        let SyncConfig { token, passphrase, .. } = saved.unwrap_or_default();
         let strings = fern_i18n::t(cx);
         let mut secret = |placeholder: &'static str, value: String| {
             let input = cx.new(|cx| {
@@ -44,7 +47,7 @@ impl ConnectForm {
         let (passphrase, passphrase_events) = secret(strings.sync_passphrase_placeholder, passphrase);
         window.focus(&token.focus_handle(cx), cx);
         let inputs = token_events.into_iter().chain(passphrase_events).collect();
-        Self { sync, token, passphrase, problem, connecting: None, _inputs: inputs }
+        Self { sync, token, passphrase, problem, connecting: None, changes, _inputs: inputs }
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,7 +136,7 @@ impl Render for ConnectForm {
                     )
                     .child(
                         div().w_full().test_id(|| "connect-later".to_owned()).child(
-                            Button::new("connect-later", strings.web_connect_later)
+                            Button::new("connect-later", if self.changes { strings.cancel } else { strings.web_connect_later })
                                 .variant(ButtonVariant::Ghost)
                                 .full_width()
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),

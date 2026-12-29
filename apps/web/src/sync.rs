@@ -96,6 +96,8 @@ pub enum SyncState {
 pub struct Sync {
     store: Rc<Store>,
     state: SyncState,
+    /// What the last sync that finished failed with. Trying again doesn't clear it, only success does.
+    problem: Option<Problem>,
     /// Something changed while a sync was running, so another follows it.
     again: bool,
     exchange: Option<Task<()>>,
@@ -139,13 +141,17 @@ impl Sync {
         })
         .detach();
 
-        let mut this = Self { store, state: SyncState::Off, again: false, exchange: None, send_soon: None };
+        let mut this = Self { store, state: SyncState::Off, problem: None, again: false, exchange: None, send_soon: None };
         this.sync_now(cx);
         this
     }
 
     pub fn state(&self) -> &SyncState {
         &self.state
+    }
+
+    pub fn problem(&self) -> Option<&Problem> {
+        self.problem.as_ref()
     }
 
     /// The saved settings, or none while sync is off.
@@ -243,6 +249,11 @@ impl Sync {
     }
 
     fn set_state(&mut self, state: SyncState, cx: &mut Context<Self>) {
+        match &state {
+            SyncState::Failed(problem) => self.problem = Some(problem.clone()),
+            SyncState::Off | SyncState::Done(_) => self.problem = None,
+            SyncState::Running => {}
+        }
         if self.state != state {
             self.state = state;
             cx.notify();
