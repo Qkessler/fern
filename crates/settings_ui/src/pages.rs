@@ -343,7 +343,7 @@ impl SettingsWindow {
         let hover_bg = cx.theme().colors().element_hover;
         h_flex()
             .debug_selector(|| format!("settings-row-{menu:?}"))
-            .h(px(ROW_HEIGHT))
+            .h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .gap_2()
             .child(div().flex_1().child(Label::new(label)))
@@ -685,7 +685,7 @@ impl SettingsWindow {
         let hover_bg = cx.theme().colors().element_hover;
         h_flex()
             .debug_selector(|| format!("settings-row-{menu:?}"))
-            .h(px(ROW_HEIGHT))
+            .h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .gap_2()
             .children(icon.map(|icon| Icon::new(icon).color(Color::Muted)))
@@ -765,7 +765,7 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn render_page(&self, #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let body = v_flex()
             .id("settings-page")
             .debug_selector(|| "settings-page".to_owned())
@@ -773,7 +773,7 @@ impl SettingsWindow {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .pt_1()
-            .px_6()
+            .map(|body| if self.is_compact(window) { body.px_4() } else { body.px_6() })
             .pb_6()
             .gap_4();
         let page = match self.page {
@@ -962,7 +962,7 @@ impl SettingsWindow {
                 .child(
                     h_flex()
                         .id("week-numbers")
-                        .h(px(ROW_HEIGHT))
+                        .h(touch_size(px(ROW_HEIGHT), cx))
                         .px_4()
                         .cursor_pointer()
                         .child(div().flex_1().child(Label::new(strings.show_week_numbers)))
@@ -974,7 +974,7 @@ impl SettingsWindow {
                 .child(
                     h_flex()
                         .id("countdown-dates")
-                        .h(px(ROW_HEIGHT))
+                        .h(touch_size(px(ROW_HEIGHT), cx))
                         .px_4()
                         .cursor_pointer()
                         .child(div().flex_1().child(Label::new(strings.show_countdown_mode)))
@@ -1095,6 +1095,7 @@ impl SettingsWindow {
                         h_flex()
                             .id(id)
                             .cursor_pointer()
+                            .when(ui::InputMode::of(cx).is_touch(), |row| row.min_h(ui::adaptive::TOUCH_TARGET))
                             .child(div().flex_1().child(Label::new(label)))
                             .child(Switch::new().toggle_state(on))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1111,6 +1112,7 @@ impl SettingsWindow {
                         el.child(
                             h_flex()
                                 .id(SharedString::from(format!("{id}-remove")))
+                                .when(ui::InputMode::of(cx).is_touch(), |row| row.min_h(ui::adaptive::TOUCH_TARGET))
                                 .gap_2()
                                 .pt_0p5()
                                 .cursor_pointer()
@@ -1237,7 +1239,7 @@ impl SettingsWindow {
                     .child(
                         h_flex()
                             .id("mini-calendar")
-                            .h(px(ROW_HEIGHT))
+                            .h(touch_size(px(ROW_HEIGHT), cx))
                             .px_4()
                             .cursor_pointer()
                             .child(div().flex_1().child(Label::new(strings.show_mini_calendar)))
@@ -1250,7 +1252,7 @@ impl SettingsWindow {
                     .child(
                         h_flex()
                             .id("show-subprojects-in-list")
-                            .h(px(ROW_HEIGHT))
+                            .h(touch_size(px(ROW_HEIGHT), cx))
                             .px_4()
                             .cursor_pointer()
                             .child(div().flex_1().child(Label::new(strings.show_subprojects_in_list)))
@@ -1351,7 +1353,7 @@ impl SettingsWindow {
             page_group(colors.surface_background).child(
                 h_flex()
                     .id("completion-sound")
-                    .h(px(ROW_HEIGHT))
+                    .h(touch_size(px(ROW_HEIGHT), cx))
                     .px_4()
                     .cursor_pointer()
                     .child(div().flex_1().child(Label::new(strings.completion_sound)))
@@ -1410,7 +1412,7 @@ impl SettingsWindow {
                 .child(
                     h_flex()
                         .id("minimize-to-tray")
-                        .h(px(ROW_HEIGHT))
+                        .h(touch_size(px(ROW_HEIGHT), cx))
                         .px_4()
                         .cursor_pointer()
                         .child(div().flex_1().child(Label::new(strings.minimize_to_tray)))
@@ -1432,7 +1434,7 @@ impl SettingsWindow {
                     group.child(
                         h_flex()
                             .id("always-on-top")
-                            .h(px(ROW_HEIGHT))
+                            .h(touch_size(px(ROW_HEIGHT), cx))
                             .px_4()
                             .cursor_pointer()
                             .child(div().flex_1().child(Label::new(strings.tray_always_on_top)))
@@ -1457,7 +1459,7 @@ impl SettingsWindow {
                             h_flex()
                                 .id("hide-dock-icon")
                                 .debug_selector(|| "settings-hide-dock-icon".to_owned())
-                                .h(px(ROW_HEIGHT))
+                                .h(touch_size(px(ROW_HEIGHT), cx))
                                 .px_4()
                                 .cursor_pointer()
                                 .child(div().flex_1().child(Label::new(strings.hide_dock_icon)))
@@ -1540,6 +1542,7 @@ impl SettingsWindow {
                                 .child(
                                     h_flex()
                                         .id(SharedString::from(format!("feature-{i}")))
+                                        .when(ui::InputMode::of(cx).is_touch(), |row| row.min_h(ui::adaptive::TOUCH_TARGET))
                                         .debug_selector(move || format!("settings-feature-{i}"))
                                         .cursor_pointer()
                                         .child(div().flex_1().child(Label::new(name)))
@@ -1672,7 +1675,7 @@ impl SettingsWindow {
                     .child(
                         page_group(colors.surface_background).child(
                             h_flex()
-                                .h(px(ROW_HEIGHT))
+                                .h(touch_size(px(ROW_HEIGHT), cx))
                                 .px_4()
                                 .gap_4()
                                 .child(Label::new(strings.data_folder))
@@ -1714,7 +1717,7 @@ impl SettingsWindow {
         let colors = theme.colors();
         let row = |label: &'static str, value: &'static str| {
             h_flex()
-                .h(px(ROW_HEIGHT))
+                .h(touch_size(px(ROW_HEIGHT), cx))
                 .px_4()
                 .child(div().flex_1().child(Label::new(label)))
                 .child(Label::new(value).color(Color::Muted))
@@ -1741,7 +1744,7 @@ impl SettingsWindow {
                     let notes = notes.clone();
                     div().px_2().child(
                         ui::ListItem::new("installed-release-notes")
-                            .height(px(ROW_HEIGHT))
+                            .height(touch_size(px(ROW_HEIGHT), cx))
                             .child(div().flex_1().child(Label::new(title)))
                             .end_slot(
                                 Icon::new(IconName::ChevronRight)
@@ -1780,7 +1783,7 @@ impl SettingsWindow {
                 .child(
                     page_group(colors.surface_background).child(
                         h_flex()
-                            .min_h(px(ROW_HEIGHT))
+                            .min_h(touch_size(px(ROW_HEIGHT), cx))
                             .py_1p5()
                             .px_4()
                             .gap_x_4()

@@ -43,3 +43,63 @@ fn a_browser_is_offered_only_the_pages_that_work_there(cx: &mut TestAppContext) 
     settings.update(cx, |settings, cx| settings.set_page(Page::Plugins, cx));
     assert_eq!(settings.read_with(cx, |settings, _| settings.current_page()), Page::default());
 }
+
+fn open_embedded(width: f32, height: f32, cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        theme::init(cx);
+        assert!(desktop_common::keymap::load_default(&assets::Assets, cx).unwrap().is_empty());
+    });
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (settings, cx) = cx.add_window_view(|window, cx| {
+        let host = browser_host(cx);
+        SettingsWindow::embedded(store, host, None, window, cx)
+    });
+    cx.simulate_resize(size(px(width), px(height)));
+    (settings, cx)
+}
+
+fn click(id: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+}
+
+#[gpui::test]
+fn a_phone_shows_the_list_of_pages_then_one_page_and_goes_back(cx: &mut TestAppContext) {
+    let (settings, cx) = open_embedded(390., 844., cx);
+    let dismissals = Rc::new(std::cell::Cell::new(0));
+    let counted = dismissals.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&settings, move |_, event, _| {
+            if matches!(event, super::SettingsEvent::Dismissed) {
+                counted.set(counted.get() + 1);
+            }
+        })
+        .detach();
+    });
+    assert!(cx.debug_bounds("settings-page").is_none());
+    assert_eq!(cx.debug_bounds("settings-appearance").unwrap().right(), px(390. - 12.));
+
+    click("settings-more", cx);
+    assert_eq!(cx.debug_bounds("settings-page").unwrap().size.width, px(390.));
+    assert!(cx.debug_bounds("settings-appearance").is_none());
+
+    click("settings-back", cx);
+    assert!(cx.debug_bounds("settings-page").is_none());
+
+    click("settings-features", cx);
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("settings-page").is_none());
+    assert_eq!(dismissals.get(), 0);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(dismissals.get(), 1);
+}
+
+#[gpui::test]
+fn a_wide_window_shows_settings_as_a_dialog_over_the_app(cx: &mut TestAppContext) {
+    let (_, cx) = open_embedded(1280., 800., cx);
+    let dialog = cx.debug_bounds("settings-dialog").unwrap();
+    assert_eq!(dialog.size, size(px(super::WIDTH), px(super::HEIGHT)));
+    assert_eq!(dialog.center(), gpui::point(px(640.), px(400.)));
+    assert!(cx.debug_bounds("settings-page").is_some());
+    assert!(cx.debug_bounds("settings-appearance").is_some());
+}

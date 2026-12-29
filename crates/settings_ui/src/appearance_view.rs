@@ -268,7 +268,7 @@ impl SettingsWindow {
         let current = UiZoom::current(cx);
         let colors = cx.theme().colors();
         h_flex()
-            .min_h(px(ROW_HEIGHT))
+            .min_h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .py_2()
             .gap_2()
@@ -322,7 +322,7 @@ impl SettingsWindow {
             .role(gpui::Role::Switch)
             .aria_label(strings.motion_title)
             .aria_toggled(enabled.into())
-            .min_h(px(ROW_HEIGHT))
+            .min_h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .py_1()
             .gap_2()
@@ -599,7 +599,7 @@ impl SettingsWindow {
                             .aria_label(strings.follow_system_dark_mode)
                             .role(gpui::Role::Switch)
                             .aria_toggled(follow.into())
-                            .min_h(px(ROW_HEIGHT))
+                            .min_h(touch_size(px(ROW_HEIGHT), cx))
                             .px_4()
                             .gap_2()
                             .rounded(px(8.))
@@ -616,7 +616,7 @@ impl SettingsWindow {
                     .when(follow, |el| {
                         el.child(div().px_4().child(Divider::horizontal())).child(
                             h_flex()
-                                .min_h(px(ROW_HEIGHT))
+                                .min_h(touch_size(px(ROW_HEIGHT), cx))
                                 .px_4()
                                 .py_2()
                                 .gap_3()

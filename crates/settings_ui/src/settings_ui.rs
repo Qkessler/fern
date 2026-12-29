@@ -23,7 +23,7 @@ use gpui::{
 };
 use theme::Theme;
 use ui::prelude::*;
-use ui::v_scroll;
+use ui::{WidthClass, adaptive, tokens, v_scroll};
 
 mod appearance_view;
 #[cfg(not(target_arch = "wasm32"))]
@@ -327,6 +327,10 @@ pub struct SettingsWindow {
     custom_reminder_amount: Entity<TextInput>,
     focus_handle: FocusHandle,
     closing: bool,
+    /// Shown inside the app's own window, for want of a window of its own.
+    embedded: bool,
+    /// Whether a compact embedded view shows the list of pages rather than a page.
+    on_page_list: bool,
     drag: WindowDragState,
     confirm: Option<ActiveConfirm>,
     cached_tags: Vec<fern_core::Tag>,
@@ -524,6 +528,8 @@ impl SettingsWindow {
             custom_reminder_amount,
             focus_handle: cx.focus_handle(),
             closing: false,
+            embedded: false,
+            on_page_list: false,
             drag: WindowDragState::default(),
             confirm: None,
             cached_tags,
@@ -587,6 +593,37 @@ impl SettingsWindow {
         this
     }
 
+    /// Settings over the app's content, for a host without other windows. The host drops it on
+    /// [`SettingsEvent::Dismissed`].
+    pub fn embedded(
+        store: Rc<Store>,
+        host: SettingsHost,
+        page: Option<Page>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(store, host, cx);
+        this.attach_inputs(window, cx);
+        if let Some(page) = page {
+            this.set_page(page, cx);
+        }
+        this.embedded = true;
+        this.on_page_list = page.is_none();
+        window.focus(&this.focus_handle, cx);
+        this
+    }
+
+    fn is_compact(&self, window: &Window) -> bool {
+        self.embedded && WidthClass::of(window) == WidthClass::Compact
+    }
+
+    fn show_page_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_page_list = true;
+        self.menu = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     pub fn update_tray_state(&mut self, tray: TrayState, cx: &mut Context<Self>) {
         if self.tray != tray {
             self.tray = tray;
@@ -623,6 +660,10 @@ impl SettingsWindow {
             .ok();
             true
         });
+        self.attach_inputs(window, cx);
+    }
+
+    fn attach_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(
             &self.custom_reminder_amount,
             window,
@@ -644,7 +685,9 @@ impl SettingsWindow {
         .detach();
         cx.observe_global_in::<CurrentLocale>(window, |this, window, cx| {
             let strings = i18n::t(cx);
-            window.set_window_title(strings.settings);
+            if !this.embedded {
+                window.set_window_title(strings.settings);
+            }
             this.sync.passphrase.update(cx, |input, cx| {
                 input.set_placeholder(strings.sync_passphrase_placeholder, cx);
             });
@@ -676,6 +719,9 @@ impl SettingsWindow {
         }
         self.closing = true;
         cx.emit(SettingsEvent::Dismissed);
+        if self.embedded {
+            return;
+        }
         window.defer(cx, |window, _| window.remove_window());
     }
 
@@ -728,6 +774,7 @@ impl SettingsWindow {
             self.page_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.page = page;
+        self.on_page_list = false;
         self.menu = None;
         self.release_notes = None;
         self.confirm = None;
@@ -790,12 +837,13 @@ impl SettingsWindow {
             self.subs.form = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
-        } else if self.close_cloud_guide() {
+        } else if self.close_cloud_guide()
+            || self.page == Page::Plugins && (self.host.handle_plugin_escape)(cx)
+        {
             window.focus(&self.focus_handle, cx);
             cx.notify();
-        } else if self.page == Page::Plugins && (self.host.handle_plugin_escape)(cx) {
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
+        } else if self.is_compact(window) && !self.on_page_list {
+            self.show_page_list(window, cx);
         } else {
             self.close(window, cx);
         }
@@ -960,6 +1008,46 @@ impl SettingsWindow {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
     }
 
+    /// A dialog where the window has room around it, else the whole window.
+    fn render_embedded(&self, content: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let layer = div().id("settings-layer").absolute().inset_0().occlude();
+        if WidthClass::of(window) != WidthClass::Expanded {
+            return layer
+                .bg(colors.background)
+                .pt(adaptive::covered_top(window))
+                .pb(adaptive::covered_bottom(window))
+                .child(content)
+                .into_any_element();
+        }
+        let scrim = if cx.theme().is_dark() { 0.50 } else { 0.35 };
+        layer
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(tokens::spacing::XXL)
+            .bg(gpui::black().opacity(scrim))
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .child(
+                div()
+                    .id("settings-dialog")
+                    .test_id(|| "settings-dialog".to_owned())
+                    .occlude()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .w(px(WIDTH))
+                    .h(px(HEIGHT))
+                    .max_w_full()
+                    .max_h_full()
+                    .rounded(tokens::radius::XL)
+                    .border_1()
+                    .border_color(colors.border)
+                    .overflow_hidden()
+                    .shadow_lg()
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
     fn nav_entries(&self, strings: &'static Strings) -> Vec<NavEntry> {
         let [smart_list, date_time, appearance, more, shortcuts, about] = strings.settings_pages;
         [
@@ -997,6 +1085,7 @@ impl SettingsWindow {
         let strings = i18n::t(cx);
         let macos_windowed = cfg!(target_os = "macos") && !window.is_fullscreen();
         let (nav_header_h, nav_header_pt) = nav_header_metrics(macos_windowed, chrome.linux_ssd);
+        let compact = self.is_compact(window);
         let drag_strip = self
             .drag_area("settings-nav-drag", window, cx)
             .flex()
@@ -1007,10 +1096,11 @@ impl SettingsWindow {
             .when(nav_header_pt > 0., |el| el.pt(px(nav_header_pt)))
             .px_4()
             .when(chrome.close_on_left, |el| el.child(self.render_close_button(cx)))
-            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(strings.settings));
+            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(strings.settings))
+            .when(compact, |el| el.justify_between().pr_2().child(self.render_close_button(cx)));
         let item = |id: &'static str, icon: IconName, label: &'static str, selected: bool| {
             ListItem::new(id)
-                .height(px(37.))
+                .height(touch_size(px(37.), cx))
                 .toggle_state(selected)
                 .start_slot(Icon::new(icon).color(Color::Icon))
                 .child(Label::new(label).truncate())
@@ -1129,14 +1219,16 @@ impl SettingsWindow {
             .flex_none()
             // Zoom can make the logical viewport smaller than the native
             // minimum. Leave room to reach the scale controls and reset them.
-            .w(if window.viewport_size().width < px(MIN_WIDTH) {
+            .w(if compact {
+                window.viewport_size().width
+            } else if window.viewport_size().width < px(MIN_WIDTH) {
                 (window.viewport_size().width * 0.36).max(px(148.))
             } else {
                 px(240.)
             })
             .h_full()
             .bg(cx.theme().colors().panel_background)
-            .border_r_1()
+            .when(!compact, |el| el.border_r_1())
             .border_color(cx.theme().colors().border)
             .child(drag_strip)
             .child(
@@ -1154,8 +1246,9 @@ impl SettingsWindow {
                         })
                         .children(self.nav_entries(strings).into_iter().map(|entry| {
                             let target = entry.page;
-                            let selected = self.page == target
-                                || (target == Page::Sync && self.page == Page::Cloud && !signed_in);
+                            let selected = !compact
+                                && (self.page == target
+                                    || (target == Page::Sync && self.page == Page::Cloud && !signed_in));
                             div()
                                 .flex_none()
                                 .when(entry.starts_group, |el| el.pt(px(14.)))
@@ -1339,6 +1432,14 @@ impl Render for SettingsWindow {
         };
         let chrome = SettingsChrome::for_window(window, cx);
         let overlays = (self.host.render_plugin_overlays)(window, cx);
+        let compact = self.is_compact(window);
+        let shows_page = !compact || !self.on_page_list;
+        let shows_list = !compact || self.on_page_list;
+        let page_name = self
+            .nav_entries(strings)
+            .into_iter()
+            .find_map(|entry| (entry.page == self.page).then_some(entry.label))
+            .unwrap_or_default();
         let root = h_flex();
         #[cfg(not(target_arch = "wasm32"))]
         let root = root.when(matches!(self.page, Page::Sync | Page::Cloud), |root| {
@@ -1364,8 +1465,8 @@ impl Render for SettingsWindow {
             .overflow_hidden()
             .bg(colors.background)
             .text_color(colors.text)
-            .child(self.render_nav(chrome, window, cx))
-            .child(
+            .when(shows_list, |root| root.child(self.render_nav(chrome, window, cx)))
+            .when(shows_page, |root| root.child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
@@ -1378,6 +1479,16 @@ impl Render for SettingsWindow {
                             .flex_none()
                             .px_3()
                             .items_center()
+                            .when(compact && !notes_open, |el| {
+                                el.child(
+                                    div().flex_none().test_id(|| "settings-back".to_owned()).child(
+                                        IconButton::new("settings-back", IconName::ChevronLeft)
+                                            .tooltip(Tooltip::text(strings.settings))
+                                            .on_click(cx.listener(|this, _, window, cx| this.show_page_list(window, cx))),
+                                    ),
+                                )
+                                .child(Label::new(page_name).weight(FontWeight::SEMIBOLD).truncate())
+                            })
                             .when(notes_open, |el| {
                                 el.child(
                                     ui::Button::new("release-notes-back", about)
@@ -1390,20 +1501,24 @@ impl Render for SettingsWindow {
                                 )
                             })
                             .child(self.drag_area("settings-header-drag", window, cx).flex_1().min_w_0().h_full())
-                            .when(chrome.show_right_close(), |el| el.child(self.render_close_button(cx))),
+                            .when(chrome.show_right_close() && !compact, |el| el.child(self.render_close_button(cx))),
                     )
                     .child(page),
-            )
+            ))
             .children(self.render_active_confirm(cx))
             .children(self.render_theme_save_error(cx))
             .child(overlays)
             .child(ui::motion::PanelExits);
+        if self.embedded {
+            return self.render_embedded(root, window, cx);
+        }
         desktop_common::layout::linux_window_frame(
             root,
             desktop_common::layout::LINUX_WINDOW_ROUNDING,
             window,
             cx,
         )
+        .into_any_element()
     }
 }
 

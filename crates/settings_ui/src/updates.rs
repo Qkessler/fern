@@ -61,7 +61,7 @@ impl SettingsWindow {
                         .child(
                             h_flex()
                                 .id("auto-update")
-                                .h(px(ROW_HEIGHT))
+                                .h(touch_size(px(ROW_HEIGHT), cx))
                                 .px_4()
                                 .cursor_pointer()
                                 .child(div().flex_1().child(Label::new(strings.check_updates_automatically)))
@@ -70,7 +70,7 @@ impl SettingsWindow {
                         )
                         .child(
                             h_flex()
-                                .min_h(px(ROW_HEIGHT))
+                                .min_h(touch_size(px(ROW_HEIGHT), cx))
                                 .py_2()
                                 .px_4()
                                 .gap_x_3()
