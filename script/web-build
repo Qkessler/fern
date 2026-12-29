@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Builds the web app into a static directory: index.html plus app-<hash>/, whose files never
+# change and can be cached forever.
+#   script/web-build [--test-hooks] [--out <dir>]     (default: dist/web)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/dist/web"
+hooks=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --test-hooks) hooks=true; shift ;;
+    --out) out="$2"; shift 2 ;;
+    *) echo "usage: script/web-build [--test-hooks] [--out <dir>]" >&2; exit 2 ;;
+  esac
+done
+
+tools="${FERN_WEB_TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/fern-web-tools}"
+export PATH="$tools/wasm-bindgen:$tools/binaryen/bin:$PATH"
+if [ -x "$tools/wasi-sdk/bin/clang" ]; then
+  export CC_wasm32_unknown_unknown="$tools/wasi-sdk/bin/clang"
+  export AR_wasm32_unknown_unknown="$tools/wasi-sdk/bin/llvm-ar"
+fi
+required=(wasm-bindgen "${CC_wasm32_unknown_unknown:-clang}")
+$hooks || required+=(wasm-opt)
+for tool in "${required[@]}"; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "$tool is missing. Run script/web-deps." >&2
+    exit 1
+  fi
+done
+
+case "$out" in
+  /*) ;;
+  *) out="$PWD/$out" ;;
+esac
+if [ -n "$(ls -A "$out" 2>/dev/null)" ] && ! ls "$out"/app-*/fern_web.js >/dev/null 2>&1; then
+  echo "$out isn't an earlier web build; refusing to replace it." >&2
+  exit 1
+fi
+
+cd "$root"
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+profile=release
+features=()
+if $hooks; then
+  # Quicker to build, with function names in panic backtraces.
+  profile=release-fast
+  features=(--features test-hooks)
+  export CARGO_PROFILE_RELEASE_FAST_STRIP=false
+fi
+# Panic messages carry source paths. The published file shouldn't name this machine's directories.
+remap() { printf '"--remap-path-prefix=%s=%s"' "$1" "$2"; }
+rustflags="$(remap "$root" /fern), $(remap "${CARGO_HOME:-$HOME/.cargo}" /cargo), $(remap "$(rustc --print sysroot)" /rust)"
+cargo build --config "target.wasm32-unknown-unknown.rustflags=[$rustflags]" --locked --target wasm32-unknown-unknown --profile "$profile" -p fern_web ${features[@]+"${features[@]}"}
+
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+mkdir "$staging/app"
+wasm-bindgen --target web --no-typescript --out-dir "$staging/app" \
+  "$target_dir/wasm32-unknown-unknown/$profile/fern_web.wasm"
+if ! $hooks; then
+  wasm-opt -O2 --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int \
+    --enable-sign-ext --enable-reference-types --enable-multivalue \
+    -o "$staging/optimized.wasm" "$staging/app/fern_web_bg.wasm"
+  mv "$staging/optimized.wasm" "$staging/app/fern_web_bg.wasm"
+fi
+cp apps/web/page/*.js apps/web/page/*.css "$staging/app/"
+cp assets/icon/icon-256.png "$staging/app/icon.png"
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+hash="$(cd "$staging/app" && find . -type f | LC_ALL=C sort | while read -r file; do sha256 "$file"; done | sha256 | cut -c1-16)"
+
+rm -rf "$out"
+mkdir -p "$out"
+mv "$staging/app" "$out/app-$hash"
+sed "s|{{assets}}|/app-$hash|g" apps/web/page/index.html > "$out/index.html"
+chmod -R u=rwX,go=rX "$out"
+echo "Built $out (app-$hash, $(du -h "$out/app-$hash/fern_web_bg.wasm" | cut -f1) wasm)"

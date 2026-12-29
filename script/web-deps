@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Installs the pinned tools script/web-build needs, for the current user only: wasm-bindgen,
+# wasm-opt and a clang that targets wasm32 (for SQLite). Also adds the wasm32 Rust target.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tools="${FERN_WEB_TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/fern-web-tools}"
+
+bindgen_version=0.2.129
+binaryen_version=134.a
+wasi_sdk_version=33
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)
+    bindgen_target=x86_64-unknown-linux-musl
+    bindgen_sha=82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+    binaryen_target=x86_64-linux
+    binaryen_sha=1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
+    wasi_target=x86_64-linux
+    wasi_sha=0ba8b5bfaeb2adf3f29bab5841d76cf5318ab8e1642ea195f88baba1abd47bce
+    ;;
+  Darwin-arm64)
+    bindgen_target=aarch64-apple-darwin
+    bindgen_sha=81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1
+    binaryen_target=arm64-macos
+    binaryen_sha=59b85a599916ea2956cf2cd83d7daf26911b3aa695c2102bb1daf39b818d732c
+    wasi_target=arm64-macos
+    wasi_sha=85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78
+    ;;
+  *)
+    echo "No pinned web tools for $(uname -s) $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+locked="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$root/Cargo.lock")"
+if [ "$locked" != "$bindgen_version" ]; then
+  echo "Cargo.lock has wasm-bindgen $locked but script/web-deps pins $bindgen_version. Update the pin and its checksums." >&2
+  exit 1
+fi
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+mkdir -p "$tools"
+staging="$(mktemp -d "$tools/.staging.XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+
+# fetch <name> <checksum> <url>: unpacks the archive into $tools/<name>, once per checksum.
+fetch() {
+  local name="$1" checksum="$2" url="$3"
+  if [ "$(cat "$tools/$name/.checksum" 2>/dev/null)" = "$checksum" ]; then
+    return
+  fi
+  echo "Installing $name"
+  curl -fsSL --retry 3 -o "$staging/$name.tar.gz" "$url"
+  if [ "$(sha256 "$staging/$name.tar.gz")" != "$checksum" ]; then
+    echo "Checksum mismatch for $url" >&2
+    exit 1
+  fi
+  mkdir "$staging/$name"
+  tar -xzf "$staging/$name.tar.gz" -C "$staging/$name" --strip-components 1
+  echo "$checksum" > "$staging/$name/.checksum"
+  rm -rf "${tools:?}/$name"
+  mv "$staging/$name" "$tools/$name"
+}
+
+fetch wasm-bindgen "$bindgen_sha" \
+  "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$bindgen_version/wasm-bindgen-$bindgen_version-$bindgen_target.tar.gz"
+fetch binaryen "$binaryen_sha" \
+  "https://github.com/WebAssembly/binaryen/releases/download/version_$binaryen_version/binaryen-version_$binaryen_version-$binaryen_target.tar.gz"
+fetch wasi-sdk "$wasi_sha" \
+  "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$wasi_sdk_version/wasi-sdk-$wasi_sdk_version.0-$wasi_target.tar.gz"
+
+if command -v rustup >/dev/null; then
+  (cd "$root" && rustup target add wasm32-unknown-unknown)
+fi
+echo "Web tools are in $tools"
