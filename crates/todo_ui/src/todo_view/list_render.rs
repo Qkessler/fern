@@ -1359,7 +1359,7 @@ impl TodoView {
         // The separator starts at the checkbox; the gutter to its left holds the chevron.
         div()
             .id(ElementId::Uuid(id))
-            .debug_selector(move || format!("task-row-{id}"))
+            .test_id(move || format!("task-row-{id}"))
             .group(group.clone())
             .relative()
             .when(draggable, |el| {
@@ -1445,7 +1445,7 @@ impl TodoView {
                             .flex_none()
                             .self_start()
                             .h(px(ROW_HEIGHT - 2.))
-                            .when(cfg!(test), |el| el.debug_selector(move || format!("task-marker-{id}")))
+                            .test_id(move || format!("task-marker-{id}"))
                             .child(marker),
                     )
                     .when(depth > task_rows::MAX_VISUAL_TASK_INDENT, |el| {
@@ -1829,7 +1829,7 @@ impl TodoView {
                 // Lined up with the task rows on both edges (`LIST_COLUMN_INSET`) and on the
                 // leading icon / text axes (`GUTTER` = 1 px border + `GUTTER - 1` left padding).
                 h_flex()
-                    .when(cfg!(test), |el| el.debug_selector(|| "quick-add-box".to_owned()))
+                    .test_id(|| "quick-add-box".to_owned())
                     .mx(px(LIST_COLUMN_INSET))
                     .mb_2()
                     .min_h(px(38. + 30. * detailed))

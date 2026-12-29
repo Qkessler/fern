@@ -772,7 +772,7 @@ impl TodoView {
             .and_then(|p| task_rows::priority_color(p, &theme))
             .map_or(Color::Muted, Color::Custom);
         v_flex()
-            .when(cfg!(test), |el| el.debug_selector(|| "quick-add-box".to_owned()))
+            .test_id(|| "quick-add-box".to_owned())
             .mx(px(LIST_COLUMN_INSET))
             .mb_2()
             .flex_none()

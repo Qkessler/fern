@@ -10,6 +10,10 @@ workspace = true
 [lib]
 path = "src/ui.rs"
 
+[features]
+# Records where named elements were painted, for the browser scenarios. Never on in releases.
+test-hooks = []
+
 [dependencies]
 gpui.workspace = true
 icons.workspace = true

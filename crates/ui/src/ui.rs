@@ -8,6 +8,7 @@ mod frond;
 pub use frond::Frond;
 pub mod motion;
 pub mod prelude;
+mod test_id;
 pub mod tokens;
 mod traits;
 
@@ -15,4 +16,7 @@ pub use color::Color;
 pub use components::*;
 pub use focus_restorer::FocusRestorer;
 pub use icons::IconName;
+pub use test_id::TestId;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use test_id::painted;
 pub use traits::{Clickable, Disableable, Toggleable};
