@@ -163,7 +163,15 @@ impl_workspace_section!(
             self.update(cx, |todo, cx| todo.go_home(window, cx));
         }
     },
-    CalendarView,
+    CalendarView {
+        fn go_back(&self, _: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |calendar, cx| calendar.go_back(cx))
+        }
+
+        fn go_home(&self, _: &mut Window, cx: &mut App) {
+            self.update(cx, |calendar, cx| calendar.go_home(cx));
+        }
+    },
     HorizonsView {
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
             self.update(cx, |horizons, cx| horizons.go_back(window, cx))
