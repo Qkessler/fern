@@ -7,6 +7,9 @@ mod detail;
 mod dialogs;
 mod modal;
 mod modal_popovers;
+mod panes;
+#[cfg(all(test, debug_assertions))]
+mod pane_tests;
 #[cfg(all(test, debug_assertions))]
 mod tests;
 
@@ -21,7 +24,7 @@ use fern_core::habit::{
 use fern_core::{Id, Store};
 use gpui::{Entity, Focusable as _, FontWeight, Point, ScrollHandle};
 use ui::prelude::*;
-use ui::{EmptyState, Placement, PopoverAttachment, popover};
+use ui::{EmptyState, Placement, PopoverAttachment, TouchHighlight, popover};
 
 use desktop_common::data_version::{DataScope, DataVersion, ViewRefreshState, data_changed_scoped};
 use desktop_common::habit_helpers::progress_ring;
@@ -34,6 +37,7 @@ pub use desktop_common::habit_helpers::{HABIT_EMOJI, IN_TODAY_SETTING, avatar, i
 use cards::{CardContextMenu, DayContextMenu, HeaderMore};
 use dialogs::{AmountModal, CompletedCyclesModal, ConfirmAction, CycleCompletedModal, HabitLogModal};
 use modal::HabitEdit;
+use panes::{Pane, Panes, is_touch, named_row};
 
 const DEFAULT_DETAIL_WIDTH: f32 = 380.;
 const MIN_DETAIL_WIDTH: f32 = 300.;
@@ -100,6 +104,11 @@ pub struct HabitView {
     show_best_streak: bool,
     detail_width: f32,
     resizing_detail: bool,
+    panes: Panes,
+    /// A habit to scroll to once it has been drawn.
+    revealing: Option<Id>,
+    /// The day whose amount the chart spells out, for a finger, which can't hover its bars.
+    chart_day: Option<NaiveDate>,
     collapsed_sections: HashSet<String>,
     expanded_logs: HashSet<(Id, NaiveDate)>,
     // Menus & modals
@@ -180,6 +189,9 @@ impl HabitView {
             show_best_streak: false,
             detail_width,
             resizing_detail: false,
+            panes: Panes::new(),
+            revealing: None,
+            chart_day: None,
             collapsed_sections,
             expanded_logs: HashSet::new(),
             header_menu_open: false,
@@ -275,7 +287,13 @@ impl HabitView {
         }
     }
 
+    /// Shows a habit's details, in place of the habits where there is room for one of them.
     pub fn select(&mut self, habit: Id, cx: &mut Context<Self>) {
+        self.mark_selected(habit, cx);
+        self.panes.show(Pane::Details);
+    }
+
+    fn mark_selected(&mut self, habit: Id, cx: &mut Context<Self>) {
         if self.refresh.is_dirty() {
             self.reload(cx);
         }
@@ -293,6 +311,7 @@ impl HabitView {
             self.detail_menu_open = false;
             self.detail_submenu = None;
             self.detail_notice = None;
+            self.chart_day = None;
         }
         cx.notify();
     }
@@ -319,6 +338,11 @@ impl HabitView {
 
     fn apply_pending_focus(&self, target: PendingFocus, window: &mut Window, cx: &mut Context<Self>) {
         match target {
+            // Focusing a field here would open the keyboard over what the finger just used.
+            _ if is_touch(cx) => {
+                window.focus(&self.focus_handle, cx);
+                window.dismiss_virtual_keyboard();
+            }
             PendingFocus::View => window.focus(&self.focus_handle, cx),
             PendingFocus::EditName => {
                 if let Some(edit) = self.editing.as_ref() {
@@ -331,7 +355,11 @@ impl HabitView {
     }
 
     pub fn dismiss_transient(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.confirm.take().is_some()
+        let confirming = self.confirm.take().is_some();
+        if !confirming && self.log_modal.is_some() && self.asks_before_losing_edits(cx) {
+            return true;
+        }
+        if confirming
             || self.cycle_completed.take().is_some()
             || self.cycles_modal.take().is_some()
             || self.amount_modal.take().is_some()
@@ -350,6 +378,9 @@ impl HabitView {
         {
             self.pending_focus = Some(PendingFocus::EditName);
             cx.notify();
+            return true;
+        }
+        if self.asks_before_losing_edits(cx) {
             return true;
         }
         if self.editing.take().is_some() || self.renaming_section.take().is_some() {
@@ -641,8 +672,7 @@ impl HabitView {
             cx.notify();
         })
         .detach();
-        self.pending_focus = None;
-        window.focus(&input.focus_handle(cx), cx);
+        self.focus_field(&input, window, cx);
         self.section_menu = None;
         self.renaming_section = Some((id, input));
         cx.notify();
@@ -831,7 +861,7 @@ impl HabitView {
             None if delta < 0 => ids[ids.len() - 1],
             None => ids[0],
         };
-        self.select(next, cx);
+        self.mark_selected(next, cx);
         self.scroll_habit_into_view(next, next == ids[0]);
     }
 
@@ -963,6 +993,20 @@ impl HabitView {
 impl Render for HabitView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_focus(window, cx);
+        if self.selected.is_none() {
+            self.panes.show(Pane::Habits);
+        }
+        let detail_width = panes::detail_width(self.detail_width.clamp(MIN_DETAIL_WIDTH, MAX_DETAIL_WIDTH), window);
+        self.panes.fit(window, detail_width);
+        if let Some(id) = self.revealing.take() {
+            cx.on_next_frame(window, move |this, _, cx| {
+                this.scroll_habit_into_view(id, false);
+                cx.notify();
+            });
+        }
+        let compact = self.panes.is_compact();
+        let touch = is_touch(cx);
+        let side_padding = px(if compact { 12. } else { 22. });
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let today = Local::now().date_naive();
@@ -1020,7 +1064,7 @@ impl Render for HabitView {
                     .child(
                         h_flex()
                             .id("habit-sec-completed")
-                            .h(px(30.))
+                            .h(touch_size(px(30.), cx))
                             .gap_1()
                             .items_center()
                             .cursor_pointer()
@@ -1050,9 +1094,9 @@ impl Render for HabitView {
         let strip = (!self.show_archived).then(|| {
             h_flex()
                 .debug_selector(|| "habit-week-progress".to_owned())
-                .px(px(22.))
-                .pt(px(14.))
-                .pb(px(20.))
+                .px(if compact { px(8.) } else { side_padding })
+                .pt(px(if compact { 4. } else { 14. }))
+                .pb(px(if compact { 12. } else { 20. }))
                 .children(week.map(|date| {
                     let progress = self.day_progress(date, cx);
                     let is_today = date == today;
@@ -1107,8 +1151,11 @@ impl Render for HabitView {
                         .items_center()
                         .gap_1()
                         .cursor_pointer()
+                        .test_id(move || format!("habit-day-{date}"))
+                        .relative()
+                        .child(TouchHighlight::new("press"))
                         .when(is_selected, |el| el.bg(theme.colors().accent.opacity(0.14)))
-                        .hover(|s| s.bg(theme.colors().element_hover))
+                        .when(!touch, |el| el.hover(|s| s.bg(theme.colors().element_hover)))
                         .tooltip(Tooltip::text(day_tip))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_date = if this.selected_date == Some(date) { None } else { Some(date) };
@@ -1131,28 +1178,32 @@ impl Render for HabitView {
 
         let detail = self
             .selected
+            .filter(|_| self.panes.shows(Pane::Details))
             .and_then(|id| habits.iter().find(|h| h.id == id))
             .map(|habit| self.render_detail(habit, today, window, cx));
 
         let viewport_width = window.viewport_size().width;
-        let clamped_detail = self.detail_width.clamp(MIN_DETAIL_WIDTH, MAX_DETAIL_WIDTH);
 
         let left_column = v_flex()
+            .relative()
             .flex_1()
-            .min_w(px(320.))
+            .min_w(px(if self.panes.is_expanded() { 320. } else { 0. }))
             .h_full()
-            .border_r_1()
+            .when(!compact, |el| el.border_r_1())
             .border_color(theme.colors().border)
             .child(
                 h_flex()
                     .mt(layout::header_inset(window, cx))
-                    .h(px(52.))
+                    .h(px(if compact { 56. } else { 52. }))
                     .flex_none()
-                    .px(px(22.))
-                    .gap_2()
+                    .pl(if compact { px(16.) } else { side_padding })
+                    .pr(if compact { px(4.) } else { side_padding })
+                    .when(!compact || !touch, |el| el.gap_2())
                     .child(
                         h_flex()
                             .id("habit-title")
+                            .test_id(|| "habit-title".to_owned())
+                            .when(touch, |el| el.min_h(ui::adaptive::TOUCH_TARGET).child(TouchHighlight::new("press")))
                             .relative()
                             .gap_1()
                             .cursor_pointer()
@@ -1178,7 +1229,8 @@ impl Render for HabitView {
                                         }))
                                         .children([(false, strings.habit_active), (true, strings.habit_archived)].map(
                                             |(value, label)| {
-                                                ListItem::new(if value { "habits-archived" } else { "habits-active" })
+                                                let id = if value { "habits-archived" } else { "habits-active" };
+                                                let item = ListItem::new(id)
                                                     .height(px(34.))
                                                     .child(Label::new(label).color(if value == archived {
                                                         Color::Accent
@@ -1189,15 +1241,10 @@ impl Render for HabitView {
                                                         item.end_slot(Label::new("✓").color(Color::Accent))
                                                     })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.show_archived = value;
-                                                        this.header_menu_open = false;
                                                         this.selected = None;
-                                                        this.grid_scroll.set_offset(gpui::point(px(0.), px(0.)));
-                                                        if value {
-                                                            this.selected_date = None;
-                                                        }
-                                                        cx.notify();
-                                                    }))
+                                                        this.show_habits(value, cx);
+                                                    }));
+                                                named_row(id, item)
                                             },
                                         )),
                                 ))
@@ -1208,15 +1255,35 @@ impl Render for HabitView {
                         el.child(
                             h_flex()
                                 .id("habit-date-chip")
-                                .h(px(24.))
-                                .px_2()
+                                .h(px(if touch { 32. } else { 24. }))
+                                .when(touch, |el| el.ml_2())
+                                .px(px(if touch { 12. } else { 8. }))
                                 .gap_1()
                                 .rounded_full()
                                 .bg(theme.colors().accent.opacity(0.16))
-                                .child(Label::new(calendar::short_date(day, strings)).size(LabelSize::XSmall).color(Color::Accent))
+                                .relative()
+                                .when(touch, |el| el.pr(px(28.)))
+                                .child(
+                                    Label::new(calendar::short_date(day, strings))
+                                        .size(if touch { LabelSize::Small } else { LabelSize::XSmall })
+                                        .color(Color::Accent),
+                                )
                                 .child(
                                     div()
                                         .id("habit-date-chip-clear")
+                                        .test_id(|| "habit-date-chip-clear".to_owned())
+                                        // A finger may hit the chip anywhere.
+                                        .when(touch, |el| {
+                                            el.absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .top(px(-6.))
+                                                .bottom(px(-6.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_end()
+                                                .pr(px(10.))
+                                        })
                                         .cursor_pointer()
                                         .tooltip(Tooltip::text(strings.clear))
                                         .child(Icon::new(IconName::X).size(IconSize::XSmall).color(Color::Accent))
@@ -1230,20 +1297,26 @@ impl Render for HabitView {
                     .child(desktop_common::window_chrome::macos_window_drag_area(
                         div().id("habit-header-drag").flex_1().h_full(),
                     ))
-                    .child(
-                        IconButton::new("habit-list", if self.list_layout { IconName::LayoutGrid } else { IconName::List })
-                            .on_click(cx.listener(|this, _, _, cx| this.set_list_layout(!this.list_layout, cx))),
-                    )
-                    .child(
-                        IconButton::new("habit-add", IconName::Plus)
-                            .tooltip(Tooltip::text(strings.habit_add_title))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_create_modal(HabitSection::Others, window, cx);
-                            })),
-                    )
+                    .when(self.panes.is_expanded(), |el| {
+                        el.child(
+                            IconButton::new("habit-list", if self.list_layout { IconName::LayoutGrid } else { IconName::List })
+                                .on_click(cx.listener(|this, _, _, cx| this.set_list_layout(!this.list_layout, cx))),
+                        )
+                    })
+                    .when(!compact, |el| {
+                        el.child(panes::named(
+                            "habit-add",
+                            IconButton::new("habit-add", IconName::Plus)
+                                .tooltip(Tooltip::text(strings.habit_add_title))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_create_modal(HabitSection::Others, window, cx);
+                                })),
+                        ))
+                    })
                     .child(
                         div()
                             .relative()
+                            .test_id(|| "habit-more".to_owned())
                             .child(
                                 IconButton::new("habit-more", IconName::Ellipsis)
                                     .tooltip(Tooltip::text(strings.more))
@@ -1258,7 +1331,7 @@ impl Render for HabitView {
                     ),
             )
             .when_some(self.export_message.clone(), |el, message| {
-                el.child(div().px(px(22.)).pb_2().child(Label::new(message).size(LabelSize::XSmall).color(Color::Muted)))
+                el.child(div().px(side_padding).pb_2().child(Label::new(message).size(LabelSize::XSmall).color(Color::Muted)))
             })
             .children(strip)
             .child(
@@ -1266,8 +1339,8 @@ impl Render for HabitView {
                     "habit-grid-scroll",
                     div()
                         .id("habit-grid")
-                        .px(px(22.))
-                        .pb_6()
+                        .px(side_padding)
+                        .pb(self.list_end())
                         .when(sections_ui.is_empty(), |el| {
                             let message = if self.show_archived {
                                 strings.habit_no_archived
@@ -1291,19 +1364,20 @@ impl Render for HabitView {
                 .track_scroll(&self.grid_scroll)
                 .flex_1()
                 .min_h_0(),
-            );
+            )
+            .children(self.render_add_button(cx));
 
         let reset_entity = cx.entity().downgrade();
         let right_panel = div()
             .relative()
-            .w(px(clamped_detail))
+            .map(|el| if compact { el.w_full() } else { el.w(detail_width) })
             .flex_none()
             .h_full()
             .child(match detail {
                 Some(detail) => detail,
                 None => EmptyState::new(IconName::FernHabit, strings.habit_select).into_any_element(),
             })
-            .child(resize::handle(
+            .when(!compact, |el| el.child(resize::handle(
                 resize::Panel::Detail,
                 self.resizing_detail,
                 move |_, cx| {
@@ -1314,14 +1388,14 @@ impl Render for HabitView {
                     });
                 },
                 cx,
-            ));
+            )));
 
-        let edit_modal = self.editing.as_ref().map(|edit| self.render_edit_modal(edit, cx));
-        let log_modal = self.log_modal.as_ref().map(|m| self.render_log_modal(m, cx));
-        let amount_modal = self.amount_modal.as_ref().map(|m| self.render_amount_modal(m, cx));
-        let confirm_modal = self.confirm.as_ref().map(|c| self.render_confirm_modal(c, cx));
-        let cycle_done_modal = self.cycle_completed.as_ref().map(|m| self.render_cycle_completed_modal(m, cx));
-        let cycles_list_modal = self.cycles_modal.as_ref().map(|m| self.render_completed_cycles_modal(m, cx));
+        let edit_modal = self.editing.as_ref().map(|edit| self.render_edit_modal(edit, window, cx));
+        let log_modal = self.log_modal.as_ref().map(|m| self.render_log_modal(m, window, cx));
+        let amount_modal = self.amount_modal.as_ref().map(|m| self.render_amount_modal(m, window, cx));
+        let confirm_modal = self.confirm.as_ref().map(|c| self.render_confirm_modal(c, window, cx));
+        let cycle_done_modal = self.cycle_completed.as_ref().map(|m| self.render_cycle_completed_modal(m, window, cx));
+        let cycles_list_modal = self.cycles_modal.as_ref().map(|m| self.render_completed_cycles_modal(m, window, cx));
         let card_ctx = self.card_menu.map(|m| self.render_card_context_menu(m, cx));
         let day_ctx = self.day_menu.map(|m| self.render_day_context_menu(m, cx));
 
@@ -1379,8 +1453,8 @@ impl Render for HabitView {
             .items_start()
             .bg(theme.colors().background)
             .text_color(theme.colors().text)
-            .child(left_column)
-            .child(right_panel)
+            .when(self.panes.shows(Pane::Habits), |el| el.child(left_column))
+            .when(self.panes.shows(Pane::Details), |el| el.child(right_panel))
             .children(card_ctx)
             .children(day_ctx)
             .children(edit_modal)

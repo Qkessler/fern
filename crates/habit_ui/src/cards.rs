@@ -5,13 +5,14 @@ use fern_core::Id;
 use fern_core::habit::{Habit, HabitSection, format_amount, stats_with};
 use gpui::{FontWeight, Point};
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, popover};
+use ui::{Placement, PopoverAttachment, TouchHighlight, adaptive::TOUCH_TARGET, popover};
 
 use desktop_common::habit_helpers::progress_ring;
 use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n as i18n;
 
 use crate::dialogs::ConfirmAction;
+use crate::panes::{control_label, is_touch, named_row};
 use crate::{HabitView, IN_TODAY_SETTING, SORT_SETTING, StartFocus, avatar};
 
 pub(crate) const CARD_WIDTH: f32 = 340.;
@@ -83,12 +84,58 @@ impl HabitView {
     pub(crate) fn menu_entry(&self, id: &'static str, item: ListItem, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
+            .test_id(move || id.to_owned())
             .on_hover(cx.listener(|this, hovered, _, cx| {
                 if *hovered && this.detail_submenu.take().is_some() {
                     cx.notify();
                 }
             }))
             .child(item)
+    }
+
+    /// The mark of one day, which `check` acts on and a right click or long press opens the day's
+    /// menu for. Under a finger the target is larger than the mark.
+    pub(crate) fn day_target(
+        &self,
+        habit: &Habit,
+        date: NaiveDate,
+        size: Pixels,
+        id: SharedString,
+        check: Option<impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let habit_id = habit.id;
+        let mark = self.checkin_mark(habit, date, size, cx);
+        let test_id = id.clone();
+        let target = if is_touch(cx) {
+            div()
+                .id(id)
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(TOUCH_TARGET)
+                // The card under it neither opens nor shows a press.
+                .block_mouse_except_scroll()
+                .child(TouchHighlight::new("press"))
+                .child(mark)
+        } else {
+            mark.id(id)
+        };
+        target.test_id(move || test_id.to_string()).when_some(check, |el, check| {
+            el.cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    check(this, window, cx);
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_day_menu(habit_id, date, event.position, cx);
+                    }),
+                )
+        })
     }
 
     /// Renders a single day's check-in dot/ring (Done, Undone, Partial ring, Skipped, Rest, Unchecked).
@@ -169,7 +216,8 @@ impl HabitView {
                     this.header_more = None;
                     cx.notify();
                 }))
-                .child(
+                .child(named_row(
+                    "habit-open-settings",
                     ListItem::new("habit-open-settings")
                         .height(px(34.))
                         .start_slot(Icon::new(IconName::Settings).color(Color::Muted))
@@ -178,16 +226,21 @@ impl HabitView {
                             this.header_more = Some(HeaderMore::Settings);
                             cx.notify();
                         })),
-                )
-                .child(
-                    ListItem::new("habit-export-csv")
-                        .height(px(34.))
-                        .start_slot(Icon::new(IconName::Share).color(Color::Muted))
-                        .child(Label::new(strings.export))
-                        .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
-                ),
+                ))
+                // A browser has no dialog that asks where to save a file.
+                .when(cfg!(not(target_family = "wasm")), |menu| {
+                    menu.child(
+                        ListItem::new("habit-export-csv")
+                            .height(px(34.))
+                            .start_slot(Icon::new(IconName::Share).color(Color::Muted))
+                            .child(Label::new(strings.export))
+                            .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
+                    )
+                }),
             HeaderMore::Settings => {
                 let hover_bg = cx.theme().colors().element_hover;
+                let touch = is_touch(cx);
+                let label_size = control_label(cx);
                 popover(cx)
                     .w(px(270.))
                     .p_3()
@@ -199,6 +252,9 @@ impl HabitView {
                     .child(
                         h_flex()
                             .id("habit-set-in-today")
+                            .test_id(|| "habit-set-in-today".to_owned())
+                            .when(touch, |el| el.min_h(TOUCH_TARGET))
+                            .gap_2()
                             .px_1p5()
                             .py_1()
                             .rounded(px(5.))
@@ -207,7 +263,7 @@ impl HabitView {
                             .items_center()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.set_flag(IN_TODAY_SETTING, !in_today, cx)))
-                            .child(Label::new(strings.habits_in_today).size(LabelSize::Small))
+                            .child(Label::new(strings.habits_in_today).size(label_size))
                             .child(Checkbox::new("habit-in-today-box").toggle_state(in_today)),
                     )
                     .child(
@@ -216,6 +272,9 @@ impl HabitView {
                             .child(
                                 h_flex()
                                     .id("habit-set-sort")
+                                    .test_id(|| "habit-set-sort".to_owned())
+                                    .when(touch, |el| el.min_h(TOUCH_TARGET))
+                                    .gap_2()
                                     .px_1p5()
                                     .py_1()
                                     .rounded(px(5.))
@@ -226,7 +285,7 @@ impl HabitView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_flag(SORT_SETTING, !sort_status, cx);
                                     }))
-                                    .child(Label::new(strings.habits_sort_by_status).size(LabelSize::Small))
+                                    .child(Label::new(strings.habits_sort_by_status).size(label_size))
                                     .child(Checkbox::new("habit-sort-box").toggle_state(sort_status)),
                             )
                             .child(div().px_1p5().child(Label::new(strings.habits_sort_hint).size(LabelSize::XSmall).color(Color::Muted))),
@@ -253,11 +312,13 @@ impl HabitView {
         };
         let is_renaming = custom_id.is_some() && self.renaming_section.as_ref().is_some_and(|(id, _)| Some(*id) == custom_id);
 
+        let touch = is_touch(cx);
         let key_toggle = key.clone();
         let title_for_drag = title.clone();
+        let title_for_menu = title.clone();
         h_flex()
             .id(SharedString::from(format!("habit-sec-hdr-{key}")))
-            .h(px(30.))
+            .h(touch_size(px(30.), cx))
             .gap_1p5()
             .items_center()
             .rounded(px(6.))
@@ -279,8 +340,10 @@ impl HabitView {
                     .id(SharedString::from(format!("habit-sec-toggle-{key}")))
                     .gap_1()
                     .px_1()
+                    .min_w_0()
                     .rounded(px(4.))
                     .items_center()
+                    .when(touch, |el| el.h_full().relative().child(TouchHighlight::new("press")))
                     .when(!is_renaming, |el| {
                         el.hover(|s| s.bg(theme.colors().ghost_element_hover))
                             .cursor_pointer()
@@ -296,8 +359,8 @@ impl HabitView {
                     .child(if is_renaming {
                         match &self.renaming_section {
                             Some((_, input)) => h_flex()
-                                .w(px(160.))
-                                .h(px(24.))
+                                .w(px(if touch { 200. } else { 160. }))
+                                .h(px(if touch { 36. } else { 24. }))
                                 .px_1p5()
                                 .rounded(px(4.))
                                 .border_1()
@@ -308,7 +371,7 @@ impl HabitView {
                             None => div().into_any_element(),
                         }
                     } else {
-                        Label::new(title).size(LabelSize::Small).weight(FontWeight::MEDIUM).color(Color::Muted).into_any_element()
+                        Label::new(title).size(LabelSize::Small).weight(FontWeight::MEDIUM).color(Color::Muted).truncate().into_any_element()
                     })
                     .child(Label::new(count.to_string()).size(LabelSize::XSmall).color(Color::Muted)),
             )
@@ -327,6 +390,7 @@ impl HabitView {
                 el.child(
                     div()
                         .relative()
+                        .test_id(move || format!("sec-more-{cid}"))
                         .child(
                             IconButton::new(SharedString::from(format!("sec-more-{cid}")), IconName::Ellipsis)
                                 .icon_size(IconSize::XSmall)
@@ -345,7 +409,9 @@ impl HabitView {
                                         this.section_menu = None;
                                         cx.notify();
                                     }))
-                                    .child(
+                                    .children(self.sheet_title(title_for_menu, cx))
+                                    .child(named_row(
+                                        "sec-rename",
                                         ListItem::new("sec-rename")
                                             .height(px(32.))
                                             .start_slot(Icon::new(IconName::Pencil).color(Color::Muted))
@@ -353,8 +419,15 @@ impl HabitView {
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.start_rename_section(cid, window, cx);
                                             })),
-                                    )
-                                    .child(
+                                    ))
+                                    .children(self.render_move_items(
+                                        self.sections.iter().position(|section| section.id == cid),
+                                        self.sections.len(),
+                                        move |this, step, cx| this.move_section(cid, step, cx),
+                                        cx,
+                                    ))
+                                    .child(named_row(
+                                        "sec-delete",
                                         ListItem::new("sec-delete")
                                             .height(px(32.))
                                             .start_slot(Icon::new(IconName::Trash).color(Color::Error))
@@ -364,7 +437,7 @@ impl HabitView {
                                                 this.confirm = Some(ConfirmAction::DeleteSection { section_id: cid });
                                                 cx.notify();
                                             })),
-                                    ),
+                                    )),
                             ))
                         }),
                 )
@@ -386,16 +459,21 @@ impl HabitView {
         let empty = HashSet::new();
         let checked = self.checkins.get(&id).unwrap_or(&empty);
         let stats = stats_with(&habit.frequency, checked, today, calendar::week_start(cx));
-        let compact = self.selected_date.is_some() || habit.archived;
-        let list = self.list_layout;
-        let target_single_day = self.selected_date.unwrap_or(today);
+        let expanded = self.panes.is_expanded();
+        let touch = is_touch(cx);
+        // Without room for a week, the day is today until one is picked in the strip above.
+        let single_day = self.selected_date.or((!self.panes.has_room_for_week()).then_some(today));
+        let compact = single_day.is_some() || habit.archived;
+        let list = self.list_layout && expanded;
+        let target_single_day = single_day.unwrap_or(today);
         let single_day_rec = self
             .records
             .get(&id)
             .and_then(|r| r.iter().find(|c| c.date == target_single_day));
         let single_day_handled = single_day_rec.is_some_and(|c| c.is_handled());
 
-        let subtitle_el: AnyElement = if let Some(date) = self.selected_date
+        let subtitle_el: AnyElement = if let Some(date) = single_day
+            && !habit.archived
             && let Some(goal) = habit.goal.as_ref()
         {
             let current = self
@@ -460,17 +538,20 @@ impl HabitView {
             .map(|el| {
                 if list || compact {
                     el.flex_row()
-                        .when(list, |el| el.w_full())
-                        .when(!list, |el| el.w(px(CARD_WIDTH)))
-                        .h(px(COMPACT_CARD_HEIGHT))
-                        .px_3()
+                        .when(list || !expanded, |el| el.w_full())
+                        .when(!list && expanded, |el| el.w(px(CARD_WIDTH)))
+                        .h(px(if touch { 64. } else { COMPACT_CARD_HEIGHT }))
+                        .pl_3()
+                        .pr(px(if touch { 4. } else { 12. }))
                         .gap_3()
                         .items_center()
                 } else {
                     el.flex_col()
-                        .w(px(CARD_WIDTH))
+                        .when(expanded, |el| el.w(px(CARD_WIDTH)))
+                        .when(!expanded, |el| el.w_full())
                         .h(px(CARD_HEIGHT))
                         .p_3()
+                        .when(touch, |el| el.px_2().pb_1())
                         .justify_between()
                 }
             });
@@ -480,7 +561,7 @@ impl HabitView {
             .flex_1()
             .min_w_0()
             .items_center()
-            .child(avatar(habit, px(30.), cx))
+            .child(avatar(habit, px(if touch { 36. } else { 30. }), cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -490,55 +571,32 @@ impl HabitView {
                         Label::new(habit.name.clone())
                             .weight(FontWeight::SEMIBOLD)
                             .truncate()
-                            .when(self.selected_date.is_some() && single_day_handled, |l| l.color(Color::Muted)),
+                            .when(single_day.is_some() && single_day_handled, |l| l.color(Color::Muted)),
                     )
                     .child(subtitle_el),
             );
 
-        let dots_el: AnyElement = if let Some(single_day) = self.selected_date {
-            self.checkin_mark(habit, single_day, px(24.), cx)
-                .id(SharedString::from(format!("checkin-{id}-{single_day}")))
-                .when(!habit.archived && single_day <= today, |el| {
-                    el.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.handle_dot_click(id, single_day, window, cx);
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.open_day_menu(id, single_day, ev.position, cx);
-                            }),
-                        )
-                })
-                .into_any_element()
-        } else if habit.archived {
+        let day_target = |date: NaiveDate, size: f32, cx: &mut Context<Self>| {
+            let target_id = SharedString::from(format!("checkin-{id}-{date}"));
+            let check = (!habit.archived && date <= today)
+                .then_some(move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.handle_dot_click(id, date, window, cx);
+                });
+            self.day_target(habit, date, px(size), target_id, check, cx)
+        };
+        let dots_el: AnyElement = if habit.archived && self.selected_date.is_none() {
             div().into_any_element()
+        } else if let Some(date) = single_day {
+            day_target(date, if touch { 28. } else { 24. }, cx)
+                .when(touch, |el| el.w(px(56.)).h_full().flex_none())
+                .into_any_element()
         } else {
             h_flex()
                 .justify_between()
-                .px_1()
-                .when(list, |el| el.w(px(210.)).flex_none())
+                .when(!touch, |el| el.px_1())
+                .when(list, |el| el.w(if touch { TOUCH_TARGET * 7. } else { px(210.) }).flex_none())
                 .children(week.map(|date| {
-                    let blocked = habit.archived || date > today;
-                    self.checkin_mark(habit, date, px(if list { 22. } else { 18. }), cx)
-                        .id(SharedString::from(format!("checkin-{id}-{date}")))
-                        .when(date > today, |el| el.opacity(0.4))
-                        .when(!blocked, |el| {
-                            el.cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.handle_dot_click(id, date, window, cx);
-                                }))
-                                .on_mouse_down(
-                                    gpui::MouseButton::Right,
-                                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.open_day_menu(id, date, ev.position, cx);
-                                    }),
-                                )
-                        })
+                    day_target(date, if list || touch { 22. } else { 18. }, cx).when(touch, |el| el.flex_1())
                 }))
                 .into_any_element()
         };
@@ -547,13 +605,16 @@ impl HabitView {
             .flex_none()
             .rounded(px(8.))
             .border_1()
-            .border_color(if self.selected == Some(id) {
+            .border_color(if self.selected == Some(id) && self.marks_selection(cx) {
                 theme.colors().accent
             } else {
                 gpui::transparent_black()
             })
             .bg(theme.colors().surface_background)
-            .hover(|s| s.bg(theme.colors().element_hover))
+            .test_id(move || format!("habit-row-{id}"))
+            .relative()
+            .child(TouchHighlight::new("press"))
+            .when(!touch, |el| el.hover(|s| s.bg(theme.colors().element_hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
             .on_mouse_down(
@@ -588,26 +649,26 @@ impl HabitView {
         let name = habit.name.clone();
         let archived = habit.archived;
 
-        div()
-            .id("habit-card-ctx")
-            .absolute()
-            .left(menu.position.x)
-            .top(menu.position.y)
-            .occlude()
-            .child(
+        let neighbours = self.section_habits(habit.section);
+        let place = neighbours.iter().position(|other| *other == id).filter(|_| !self.sort_by_status && !archived);
+
+        PopoverAttachment::at(
+            menu.position,
                 popover(cx)
                     .min_w(px(176.))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.card_menu = None;
                         cx.notify();
                     }))
-                    .child(
+                    .children(self.sheet_title(name.clone(), cx))
+                    .child(named_row(
+                        "ctx-habit-edit",
                         ListItem::new("ctx-habit-edit")
                             .height(px(32.))
                             .start_slot(Icon::new(IconName::Pencil).color(Color::Muted))
                             .child(Label::new(strings.edit_habit))
                             .on_click(cx.listener(move |this, _, window, cx| this.open_edit_modal(id, window, cx))),
-                    )
+                    ))
                     .when(!archived, |el| {
                         let name_pomo = name.clone();
                         let name_sw = name.clone();
@@ -642,7 +703,14 @@ impl HabitView {
                                 })),
                         )
                     })
-                    .child(
+                    .children(self.render_move_items(
+                        place,
+                        neighbours.len(),
+                        move |this, step, cx| this.move_habit(id, step, cx),
+                        cx,
+                    ))
+                    .child(named_row(
+                        "ctx-habit-archive",
                         ListItem::new("ctx-habit-archive")
                             .height(px(32.))
                             .start_slot(
@@ -651,8 +719,9 @@ impl HabitView {
                             )
                             .child(Label::new(if archived { strings.habit_unarchive } else { strings.habit_archive }))
                             .on_click(cx.listener(move |this, _, _, cx| this.set_archived(id, !archived, cx))),
-                    )
-                    .child(
+                    ))
+                    .child(named_row(
+                        "ctx-habit-delete",
                         ListItem::new("ctx-habit-delete")
                             .height(px(32.))
                             .start_slot(Icon::new(IconName::Trash).color(Color::Error))
@@ -662,9 +731,9 @@ impl HabitView {
                                 this.confirm = Some(ConfirmAction::DeleteHabit { habit_id: id });
                                 cx.notify();
                             })),
-                    ),
-            )
-            .into_any_element()
+                    )),
+        )
+        .into_any_element()
     }
 
     pub(crate) fn render_day_context_menu(&self, menu: DayContextMenu, cx: &mut Context<Self>) -> AnyElement {
@@ -675,20 +744,20 @@ impl HabitView {
         let rec = self.records.get(&id).and_then(|r| r.iter().find(|c| c.date == date));
         let is_handled_or_partial = rec.is_some_and(|c| c.is_handled() || c.is_partial());
 
-        div()
-            .id("habit-day-ctx")
-            .absolute()
-            .left(menu.position.x)
-            .top(menu.position.y)
-            .occlude()
-            .child(
+        let name = self.habits.iter().find(|habit| habit.id == id).map(|habit| habit.name.clone()).unwrap_or_default();
+        let title = format!("{} · {name}", calendar::short_date(date, strings));
+
+        PopoverAttachment::at(
+            menu.position,
                 popover(cx)
                     .min_w(px(164.))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.day_menu = None;
                         cx.notify();
                     }))
-                    .child(
+                    .children(self.sheet_title(title, cx))
+                    .child(named_row(
+                        "day-ctx-log",
                         ListItem::new("day-ctx-log")
                             .height(px(32.))
                             .start_slot(Icon::new(IconName::MessageSquareText).color(Color::Muted))
@@ -696,15 +765,17 @@ impl HabitView {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_log_modal(id, date, false, window, cx);
                             })),
-                    )
-                    .child(
+                    ))
+                    .child(named_row(
+                        "day-ctx-skip",
                         ListItem::new("day-ctx-skip")
                             .height(px(32.))
                             .start_slot(Icon::new(IconName::Minus).color(Color::Muted))
                             .child(Label::new(if skipped { strings.habit_unskip } else { strings.habit_skip }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_skip(id, date, cx))),
-                    )
-                    .child(
+                    ))
+                    .child(named_row(
+                        "day-ctx-undone",
                         ListItem::new("day-ctx-undone")
                             .height(px(32.))
                             .start_slot(Icon::new(IconName::Ban).color(Color::Muted))
@@ -712,9 +783,10 @@ impl HabitView {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.mark_undone(id, date, window, cx);
                             })),
-                    )
+                    ))
                     .when(is_handled_or_partial || skipped, |el| {
-                        el.child(
+                        el.child(named_row(
+                            "day-ctx-reset",
                             ListItem::new("day-ctx-reset")
                                 .height(px(32.))
                                 .start_slot(Icon::new(IconName::RotateCcw).color(Color::Muted))
@@ -727,9 +799,9 @@ impl HabitView {
                                     this.notify_data_changed(cx);
                                     this.reload(cx);
                                 })),
-                        )
+                        ))
                     }),
-            )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 }

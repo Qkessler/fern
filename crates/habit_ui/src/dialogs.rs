@@ -4,14 +4,15 @@ use fern_core::habit::{
     parse_amount_non_negative,
 };
 use fern_core::Id;
-use gpui::{Entity, Focusable as _, FontWeight};
+use gpui::{Entity, FontWeight};
 use ui::prelude::*;
-use ui::{Button, ButtonVariant, ConfirmDialog, Modal};
+use ui::{Button, ButtonVariant, ConfirmDialog, Modal, adaptive::TOUCH_TARGET};
 
 use desktop_common::habit_helpers::mood_emoji;
 use desktop_common::text_input::{Cancelled, Mode, Submitted, TextInput};
 use fern_i18n as i18n;
 
+use crate::panes::{Dialog, is_touch, named};
 use crate::{HabitView, PendingFocus};
 
 /// Modal for creating or editing a day's Habit Log (mood + note).
@@ -22,6 +23,14 @@ pub(crate) struct HabitLogModal {
     pub note_input: Entity<TextInput>,
     pub auto_popped: bool,
     pub disable_auto_pop: bool,
+    /// The mood and the note when the log was opened.
+    original: (u8, String),
+}
+
+impl HabitLogModal {
+    pub(crate) fn is_changed(&self, cx: &App) -> bool {
+        self.mood != self.original.0 || self.note_input.read(cx).text() != self.original.1
+    }
 }
 
 /// Modal for entering a numeric check-in amount ("Increase" vs "Total").
@@ -40,6 +49,7 @@ pub(crate) enum ConfirmAction {
     DeleteLog { habit_id: Id, date: NaiveDate },
     DeleteSection { section_id: Id },
     SaveHabitCycleChange { id: Id, draft: HabitDraft },
+    DiscardChanges,
 }
 
 /// Congratulation modal when finishing a Goal Days cycle.
@@ -77,7 +87,7 @@ impl HabitView {
         let initial_note = existing.and_then(|r| r.note).unwrap_or_default();
         let note_input = cx.new(|cx| {
             let mut input = TextInput::new(Mode::MultiLine, strings.habit_note_placeholder, cx);
-            input.set_text(initial_note, cx);
+            input.set_text(initial_note.clone(), cx);
             input
         });
         cx.subscribe_in(&note_input, window, |this, _, _: &Cancelled, window, cx| {
@@ -86,8 +96,12 @@ impl HabitView {
             cx.notify();
         })
         .detach();
-        self.pending_focus = None;
-        window.focus(&note_input.focus_handle(cx), cx);
+        // The mood comes first, and the keyboard would take the place of half of the form.
+        if is_touch(cx) {
+            self.focus_or_defer(PendingFocus::View, Some(window), cx);
+        } else {
+            self.focus_field(&note_input, window, cx);
+        }
         self.log_modal = Some(HabitLogModal {
             habit_id,
             date,
@@ -95,6 +109,7 @@ impl HabitView {
             note_input,
             auto_popped,
             disable_auto_pop: false,
+            original: (default_mood, initial_note),
         });
         self.day_menu = None;
         self.card_menu = None;
@@ -155,8 +170,7 @@ impl HabitView {
             cx.notify();
         })
         .detach();
-        self.pending_focus = None;
-        window.focus(&input.focus_handle(cx), cx);
+        self.focus_field(&input, window, cx);
         self.amount_modal = Some(AmountModal { habit_id, date, increase, input });
         self.day_menu = None;
         self.card_menu = None;
@@ -203,7 +217,7 @@ impl HabitView {
         }
     }
 
-    pub(crate) fn render_log_modal(&self, modal: &HabitLogModal, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_log_modal(&self, modal: &HabitLogModal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let habit_name = self
@@ -214,143 +228,139 @@ impl HabitView {
             .unwrap_or_default();
         let char_count = modal.note_input.read(cx).text().chars().count();
 
-        Modal::new("habit-log-modal")
-            .width(px(420.))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                Label::new(format!(
-                                    "{}{}",
-                                    strings.habit_log_on,
-                                    desktop_common::calendar::format_date(modal.date, strings, cx)
-                                ))
-                                .size(LabelSize::Large)
-                                .weight(FontWeight::SEMIBOLD),
-                            )
-                            .child(Label::new(habit_name).size(LabelSize::XSmall).color(Color::Muted)),
-                    )
-                    .child(
-                        IconButton::new("log-modal-close", IconName::X)
-                            .tooltip(Tooltip::text(strings.close))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.log_modal = None;
-                                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // Mood picker (5 emojis)
+        let touch = is_touch(cx);
+        let title = format!(
+            "{}{}",
+            strings.habit_log_on,
+            desktop_common::calendar::format_date(modal.date, strings, cx)
+        );
+        let header = h_flex()
+            .justify_between()
+            .gap_2()
             .child(
                 v_flex()
-                    .gap_1p5()
-                    .child(Label::new(strings.habit_mood_prompt).size(LabelSize::XSmall).color(Color::Muted))
-                    .child(h_flex().gap_2().children(MOODS.map(|m| {
-                        let selected = modal.mood == m;
-                        let emoji = mood_emoji(m).unwrap_or("");
-                        div()
-                            .id(SharedString::from(format!("log-mood-{m}")))
-                            .size(px(36.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(20.))
-                            .cursor_pointer()
-                            .bg(if selected {
-                                theme.colors().accent.opacity(0.22)
-                            } else {
-                                theme.colors().surface_background
-                            })
-                            .border_1()
-                            .border_color(if selected {
-                                theme.colors().accent
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .hover(|s| s.bg(theme.colors().accent.opacity(if selected { 0.28 } else { 0.12 })))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(lm) = this.log_modal.as_mut() {
-                                    lm.mood = if lm.mood == m { 0 } else { m };
-                                    cx.notify();
-                                }
-                            }))
-                            .child(emoji)
-                    }))),
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(Label::new(title).size(LabelSize::Large).weight(FontWeight::SEMIBOLD).truncate())
+                    .child(Label::new(habit_name).size(LabelSize::XSmall).color(Color::Muted).truncate()),
             )
-            // Note text area
             .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .h(px(110.))
-                            .p_2()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.colors().border)
-                            .bg(theme.colors().background)
-                            .child(modal.note_input.clone()),
-                    )
-                    .child(
-                        h_flex().justify_end().child(
-                            Label::new(format!("{char_count}/{MAX_LOG_NOTE_CHARS}"))
-                                .size(LabelSize::XSmall)
-                                .color(if char_count > MAX_LOG_NOTE_CHARS {
-                                    Color::Error
-                                } else {
-                                    Color::Muted
-                                }),
-                        ),
-                    ),
-            )
-            // Auto-pop opt-out
-            .when(modal.auto_popped, |el| {
-                el.child(
-                    h_flex()
-                        .id("log-no-auto-pop")
-                        .gap_2()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(lm) = this.log_modal.as_mut() {
-                                lm.disable_auto_pop = !lm.disable_auto_pop;
-                                cx.notify();
-                            }
-                        }))
-                        .child(Checkbox::new("log-no-auto-pop-box").toggle_state(modal.disable_auto_pop))
-                        .child(Label::new(strings.habit_do_not_show_again).size(LabelSize::XSmall).color(Color::Muted)),
-                )
-            })
-            // Footer
+                IconButton::new("log-modal-close", IconName::X)
+                    .tooltip(Tooltip::text(strings.close))
+                    .on_click(cx.listener(|this, _, window, cx| this.leave_log(window, cx))),
+            );
+        let moods = MOODS.map(|m| {
+            let selected = modal.mood == m;
+            let emoji = mood_emoji(m).unwrap_or("");
+            div()
+                .id(SharedString::from(format!("log-mood-{m}")))
+                .test_id(move || format!("log-mood-{m}"))
+                .size(touch_size(px(36.), cx))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(if touch { 24. } else { 20. }))
+                .cursor_pointer()
+                .bg(if selected {
+                    theme.colors().accent.opacity(0.22)
+                } else {
+                    theme.colors().surface_background
+                })
+                .border_1()
+                .border_color(if selected {
+                    theme.colors().accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .when(!touch, |el| {
+                    el.hover(|s| s.bg(theme.colors().accent.opacity(if selected { 0.28 } else { 0.12 })))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(lm) = this.log_modal.as_mut() {
+                        lm.mood = if lm.mood == m { 0 } else { m };
+                        cx.notify();
+                    }
+                }))
+                .child(emoji)
+        });
+        let mood_picker = v_flex()
+            .gap_1p5()
+            .child(Label::new(strings.habit_mood_prompt).size(LabelSize::XSmall).color(Color::Muted))
+            .child(h_flex().map(|row| if touch { row.justify_between() } else { row.gap_2() }).children(moods));
+        let note = v_flex()
+            .gap_1()
             .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("log-modal-cancel", strings.cancel)
-                            .variant(ButtonVariant::Secondary)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.log_modal = None;
-                                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("log-modal-save", strings.save)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save_log_modal(cx);
-                                this.flush_pending_focus(window, cx);
-                            })),
-                    ),
+                div()
+                    .id("habit-log-note")
+                    .test_id(|| "habit-log-note".to_owned())
+                    .map(|el| if touch { el.min_h(px(110.)) } else { el.h(px(110.)) })
+                    // The text answers a tap only as far down as it reaches.
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(input) = this.log_modal.as_ref().map(|log| log.note_input.clone()) {
+                            this.focus_field(&input, window, cx);
+                        }
+                    }))
+                    .p_2()
+                    .when(touch, |el| el.text_size(px(16.)))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.colors().border)
+                    .bg(theme.colors().background)
+                    .child(modal.note_input.clone()),
             )
-            .into_any_element()
+            .child(
+                h_flex().justify_end().child(
+                    Label::new(format!("{char_count}/{MAX_LOG_NOTE_CHARS}"))
+                        .size(LabelSize::XSmall)
+                        .color(if char_count > MAX_LOG_NOTE_CHARS {
+                            Color::Error
+                        } else {
+                            Color::Muted
+                        }),
+                ),
+            );
+        let auto_pop_opt_out = modal.auto_popped.then(|| {
+            h_flex()
+                .id("log-no-auto-pop")
+                .when(touch, |el| el.min_h(TOUCH_TARGET))
+                .gap_2()
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(lm) = this.log_modal.as_mut() {
+                        lm.disable_auto_pop = !lm.disable_auto_pop;
+                        cx.notify();
+                    }
+                }))
+                .child(Checkbox::new("log-no-auto-pop-box").toggle_state(modal.disable_auto_pop))
+                .child(Label::new(strings.habit_do_not_show_again).size(LabelSize::XSmall).color(Color::Muted))
+                .into_any_element()
+        });
+        let footer = h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("log-modal-cancel", strings.cancel)
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(cx.listener(|this, _, window, cx| this.leave_log(window, cx))),
+            )
+            .child(named(
+                "habit-log-save",
+                Button::new("log-modal-save", strings.save)
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_log_modal(cx);
+                        this.flush_pending_focus(window, cx);
+                    })),
+            ));
+        let mut content = vec![header.into_any_element(), mood_picker.into_any_element(), note.into_any_element()];
+        content.extend(auto_pop_opt_out);
+        content.push(footer.into_any_element());
+        self.render_dialog(Dialog { id: "habit-log-modal", width: px(420.), closes_outside: false }, content, Self::leave_log, window, cx)
     }
 
-    pub(crate) fn render_amount_modal(&self, modal: &AmountModal, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_amount_modal(&self, modal: &AmountModal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let habit = self.habits.iter().find(|h| h.id == modal.habit_id);
@@ -373,71 +383,63 @@ impl HabitView {
                 parse_amount_non_negative(raw).is_none()
             };
 
-        Modal::new("habit-amount-modal")
-            .width(px(340.))
+        let touch = is_touch(cx);
+        let header = h_flex()
+            .justify_between()
+            .child(Label::new(strings.habit_how_much).size(LabelSize::Default).weight(FontWeight::SEMIBOLD))
+            .child(
+                IconButton::new("amt-close", IconName::X)
+                    .tooltip(Tooltip::text(strings.close))
+                    .on_click(cx.listener(|this, _, window, cx| this.close_amount(window, cx))),
+            );
+        let progress = Label::new(format!(
+            "{mode_title} · {} / {} {unit}",
+            format_amount(current_val),
+            format_amount(goal_amt)
+        ))
+        .size(LabelSize::XSmall)
+        .color(Color::Muted);
+        let field = h_flex()
+            .gap_2()
+            .items_center()
             .child(
                 h_flex()
-                    .justify_between()
-                    .child(Label::new(strings.habit_how_much).size(LabelSize::Default).weight(FontWeight::SEMIBOLD))
-                    .child(
-                        IconButton::new("amt-close", IconName::X)
-                            .tooltip(Tooltip::text(strings.close))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.amount_modal = None;
-                                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                                cx.notify();
-                            })),
-                    ),
+                    .test_id(|| "habit-amount".to_owned())
+                    .flex_1()
+                    .h(touch_size(px(34.), cx))
+                    .px_2()
+                    .when(touch, |el| el.text_size(px(16.)))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if invalid { theme.status().error } else { theme.colors().accent })
+                    .bg(theme.colors().background)
+                    .child(modal.input.clone()),
             )
+            .when(!unit.is_empty(), |el| el.child(Label::new(unit).size(LabelSize::Small).color(Color::Muted)));
+        let footer = h_flex()
+            .justify_end()
+            .gap_2()
             .child(
-                Label::new(format!(
-                    "{mode_title} · {} / {} {unit}",
-                    format_amount(current_val),
-                    format_amount(goal_amt)
-                ))
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
+                Button::new("amt-cancel", strings.cancel)
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_amount(window, cx))),
             )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .h(px(34.))
-                            .px_2()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(if invalid { theme.status().error } else { theme.colors().accent })
-                            .bg(theme.colors().background)
-                            .child(modal.input.clone()),
-                    )
-                    .when(!unit.is_empty(), |el| el.child(Label::new(unit).size(LabelSize::Small).color(Color::Muted))),
-            )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("amt-cancel", strings.cancel)
-                            .variant(ButtonVariant::Secondary)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.amount_modal = None;
-                                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("amt-save", strings.save)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(cx.listener(|this, _, window, cx| this.submit_amount_modal(Some(window), cx))),
-                    ),
-            )
-            .into_any_element()
+            .child(named(
+                "habit-amount-save",
+                Button::new("amt-save", strings.save)
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_amount_modal(Some(window), cx))),
+            ));
+        let content = vec![
+            header.into_any_element(),
+            progress.into_any_element(),
+            field.into_any_element(),
+            footer.into_any_element(),
+        ];
+        self.render_dialog(Dialog { id: "habit-amount-modal", width: px(340.), closes_outside: false }, content, Self::close_amount, window, cx)
     }
 
-    pub(crate) fn render_confirm_modal(&self, action: &ConfirmAction, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_confirm_modal(&self, action: &ConfirmAction, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let (title, message, confirm_label, destructive) = match action {
             ConfirmAction::ResetCheckin { .. } => (strings.habit_reset, strings.habit_reset_confirm, strings.habit_reset, false),
@@ -445,11 +447,11 @@ impl HabitView {
             ConfirmAction::DeleteLog { .. } => (strings.delete, strings.habit_delete_log_confirm, strings.delete, true),
             ConfirmAction::DeleteSection { .. } => (strings.delete, strings.habit_delete_section_confirm, strings.delete, true),
             ConfirmAction::SaveHabitCycleChange { .. } => (strings.edit_habit, strings.habit_cycle_reset_confirm, strings.save, false),
+            ConfirmAction::DiscardChanges => (strings.habit_discard_confirm, "", strings.focus_discard, true),
         };
 
-        ConfirmDialog::new("habit-confirm-modal", title, strings.cancel, confirm_label)
+        let dialog = ConfirmDialog::new("habit-confirm-modal", title, strings.cancel, confirm_label)
             .width(px(360.))
-            .description(message)
             .destructive(destructive)
             .on_cancel(cx.listener(|this, _, window, cx| {
                 this.confirm = None;
@@ -460,8 +462,9 @@ impl HabitView {
             .on_confirm(cx.listener(|this, _, window, cx| {
                 this.execute_confirm(cx);
                 this.flush_pending_focus(window, cx);
-            }))
-            .into_any_element()
+            }));
+        let dialog = if message.is_empty() { dialog } else { dialog.description(message) };
+        self.render_confirmation(dialog, window, cx)
     }
 
     pub(crate) fn execute_confirm(&mut self, cx: &mut Context<Self>) {
@@ -504,26 +507,33 @@ impl HabitView {
             ConfirmAction::SaveHabitCycleChange { id, draft } => {
                 self.commit_habit_draft(Some(id), draft, cx);
             }
+            ConfirmAction::DiscardChanges => {
+                if self.log_modal.take().is_none() {
+                    self.editing = None;
+                }
+                cx.notify();
+            }
         }
     }
 
     pub(crate) fn render_cycle_completed_modal(
         &self,
         modal: &CycleCompletedModal,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let strings = i18n::t(cx);
         let habit_id = modal.habit_id;
         let body = strings.habit_cycle_done_body.replace("{n}", &modal.target_days.to_string());
 
-        Modal::new("habit-cycle-done-modal")
+        let dialog = Modal::new("habit-cycle-done-modal")
             .width(px(380.))
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .child(div().text_size(px(22.)).child("🏆"))
-                    .child(Label::new(strings.habit_cycle_done_title).size(LabelSize::Large).weight(FontWeight::SEMIBOLD)),
+                    .child(Label::new(strings.habit_cycle_done_title).size(LabelSize::Large).weight(FontWeight::SEMIBOLD).truncate()),
             )
             .child(Label::new(body).size(LabelSize::Small).color(Color::Muted))
             .child(
@@ -549,27 +559,20 @@ impl HabitView {
                                 cx.notify();
                             })),
                     ),
-            )
-            .into_any_element()
+            );
+        self.render_confirmation(dialog, window, cx)
     }
 
     pub(crate) fn render_completed_cycles_modal(
         &self,
         modal: &CompletedCyclesModal,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
 
-        Modal::new("habit-cycles-list-modal")
-            .width(px(380.))
-            .max_height(px(460.))
-            .on_dismiss(cx.listener(|this, _, window, cx| {
-                this.cycles_modal = None;
-                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                cx.notify();
-            }))
-            .child(
+        let header =
                 h_flex()
                     .justify_between()
                     .child(
@@ -581,14 +584,9 @@ impl HabitView {
                     .child(
                         IconButton::new("cycles-list-close", IconName::X)
                             .tooltip(Tooltip::text(strings.close))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cycles_modal = None;
-                                this.focus_or_defer(PendingFocus::View, Some(window), cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
+                            .on_click(cx.listener(|this, _, window, cx| this.close_cycles(window, cx))),
+                    );
+        let cycles =
                 v_scroll(
                     "cycles-list-scroll",
                     v_flex().id("cycles-list-body").gap_1p5().children(modal.cycles.iter().rev().enumerate().map(|(i, c)| {
@@ -618,8 +616,8 @@ impl HabitView {
                             )
                     })),
                 )
-                .max_h(px(300.)),
-            )
-            .into_any_element()
+                .max_h(px(300.));
+        let content = vec![header.into_any_element(), cycles.into_any_element()];
+        self.render_dialog(Dialog { id: "habit-cycles-list-modal", width: px(380.), closes_outside: true }, content, Self::close_cycles, window, cx)
     }
 }
