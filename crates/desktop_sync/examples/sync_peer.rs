@@ -7,11 +7,16 @@
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db complete <task id>
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db note <task id> "Two litres"
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db list
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db focus "Read" 25
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db sessions
 //! ```
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
 use fern_core::sync::SyncConfig;
+use fern_core::focus::FocusSession;
 use fern_core::{Id, Store, Task};
 use serde_json::{Value, json};
 
@@ -24,6 +29,8 @@ commands:
   complete ID      complete a task
   note ID TEXT     replace a task's notes
   list             list every task
+  focus TITLE MIN  record a focus session that ends now
+  sessions         list every focus session
 
 environment variables for sync:
   FERN_PEER_URL                   server address (required)
@@ -45,6 +52,8 @@ fn main() -> Result<()> {
         ["complete", id] => edit(&store, id, |task_id| store.complete(task_id, true).map(drop))?,
         ["note", id, text] => edit(&store, id, |task_id| store.set_notes(task_id, text))?,
         ["list"] => store.tasks()?.iter().map(task_json).collect(),
+        ["focus", title, minutes] => record_focus(&store, title, minutes)?,
+        ["sessions"] => store.focus_sessions()?.iter().map(session_json).collect(),
         _ => bail!("{USAGE}"),
     };
     println!("{answer}");
@@ -74,6 +83,22 @@ fn edit(store: &Store, argument: &str, change: impl FnOnce(Id) -> Result<()>) ->
     change(task_id)?;
     let task = store.task(task_id)?.context("the task is gone")?;
     Ok(task_json(&task))
+}
+
+fn record_focus(store: &Store, title: &str, minutes: &str) -> Result<Value> {
+    let minutes: i64 = minutes.parse().with_context(|| format!("{minutes} is not a number of minutes"))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+    let session = store.add_focus_session(None, title, now - minutes * 60_000, now)?;
+    Ok(session_json(&session))
+}
+
+fn session_json(session: &FocusSession) -> Value {
+    json!({
+        "id": session.id.to_string(),
+        "title": session.title,
+        "startedAt": session.started_at,
+        "endedAt": session.ended_at,
+    })
 }
 
 fn task_json(task: &Task) -> Value {

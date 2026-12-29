@@ -85,7 +85,26 @@ fn snapshot(store: &Store) -> anyhow::Result<Value> {
         .collect();
     let lists: Vec<_> =
         store.lists()?.into_iter().map(|list| json!({ "id": list.id, "name": list.name })).collect();
-    Ok(json!({ "tasks": tasks, "lists": lists }))
+    let focus_sessions: Vec<_> = store
+        .focus_sessions()?
+        .into_iter()
+        .map(|session| {
+            json!({
+                "id": session.id,
+                "title": session.title,
+                "taskId": session.task_id,
+                "startedAt": session.started_at,
+                "endedAt": session.ended_at,
+                "stopwatch": session.stopwatch,
+            })
+        })
+        .collect();
+    let focus_timers: Vec<_> = store
+        .focus_timers(false)?
+        .into_iter()
+        .map(|timer| json!({ "id": timer.id, "name": timer.name, "minutes": timer.minutes }))
+        .collect();
+    Ok(json!({ "tasks": tasks, "lists": lists, "focusSessions": focus_sessions, "focusTimers": focus_timers }))
 }
 
 fn expose(hooks: &Object, name: &str, read: impl Fn() -> anyhow::Result<Value> + 'static) {
