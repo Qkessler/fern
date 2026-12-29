@@ -162,6 +162,15 @@ pub fn reminder_suppressed_list_ids(store: &Store) -> std::collections::HashSet<
     suppressed
 }
 
+/// The setting with the last time reminders were checked, to find the ones missed in between.
+pub const CHECKED_AT: &str = "reminders_checked_at";
+pub const STAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+
+pub fn checked_at(store: &Store) -> Option<NaiveDateTime> {
+    let stamp = store.setting(CHECKED_AT).ok().flatten()?;
+    NaiveDateTime::parse_from_str(&stamp, STAMP_FORMAT).ok()
+}
+
 /// Reminders of open tasks, of habits not yet done that day and of countdowns, firing in
 /// `(after, until]`.
 pub fn fired(store: &Store, after: NaiveDateTime, until: NaiveDateTime) -> Vec<Notice> {

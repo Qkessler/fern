@@ -37,7 +37,7 @@ crates/
   things_ui/             Legacy Things workspace retained for compatibility tests
   todo_ui/               Task list, Kanban boards, and Timeline views
 apps/
-  desktop/               Thin native desktop shell (profile recovery, window frame, sidebar, settings window,
+  desktop/               Thin native desktop shell (profile recovery, window frame, settings window,
                          quick add window, reminders, global hotkeys, tray, updater, user themes)
   cli/                   fern-cli — CLI for tasks and notes (JSON output, typed errors, IPC reload)
   server/                fern-server — self-hosted HTTP sync server (Protocol v3)
@@ -49,7 +49,7 @@ apps/
 - Keep `apps/desktop` thin: feature UI belongs in its corresponding `crates/<feature>_ui` crate.
 - Feature screens share task controls through `task_ui`. The only dependency between screens is `todo_ui -> summary_ui`. Run `python3 script/check-architecture` to check these edges, headless dependencies, cycles and development features.
 - The desktop shell no longer mounts `things_ui`. Workspace maintainers keep its tests and WASM check for compatibility with existing consumers. Preserve old preference decoding and `fern_core::things::ProjectProgress`, which Tasks still uses. Revisit removal only after checking shared consumers and saved profiles.
-- Cross-view actions flow through GPUI `EventEmitter` + `cx.subscribe` / `cx.subscribe_in` in `apps/desktop/src/app_view.rs`, and cross-window refresh uses `desktop_common::data_version::data_changed`.
+- Cross-view actions flow through GPUI `EventEmitter` + `cx.subscribe` / `cx.subscribe_in` in `crates/app_shell/src/app_shell.rs`, and cross-window refresh uses `desktop_common::data_version::data_changed`.
 - `crates/core` has no GPUI dependency, enabling reuse across `apps/server`, WebAssembly targets, and future mobile clients (via UniFFI).
 
 ## Task creation and refresh

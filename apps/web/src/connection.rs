@@ -1,6 +1,7 @@
 //! Settings → Data & Sync in a browser: how the last sync went and the connection's settings.
 
 use gpui::{Entity, SharedString};
+use ui::TouchHighlight;
 use ui::prelude::*;
 use ui::tokens::{radius, row_height, spacing};
 
@@ -65,7 +66,9 @@ impl Render for Connection {
                             row()
                                 .id("connection-change")
                                 .test_id(|| "connection-change".to_owned())
+                                .relative()
                                 .cursor_pointer()
+                                .child(TouchHighlight::new("press"))
                                 .on_click(move |_, window, cx| open_form(None, window, cx))
                                 .child(div().flex_1().min_w_0().child(Label::new(strings.web_change_connection).truncate()))
                                 .child(Icon::new(IconName::ChevronRight).size(IconSize::Small).color(Color::Muted)),

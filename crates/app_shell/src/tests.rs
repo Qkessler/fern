@@ -605,6 +605,37 @@ fn a_swipe_from_the_edge_closes_what_is_open_then_goes_back(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn going_back_leads_from_a_section_without_a_tab_to_more(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    tap("bottom-tab-more", cx);
+    tap("more-section-matrix", cx);
+    assert!(cx.debug_bounds("more-page").is_none());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("more-page").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("more-page").is_some());
+    assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Matrix);
+}
+
+#[gpui::test]
+fn going_back_from_more_leaves_the_task_under_it_open_and_keys_working(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let task = store.add_task("Call bank").unwrap().id;
+    let (app, cx) = phone_shell(store, cx);
+    cx.update(|window, cx| app.update(cx, |app, cx| app.open_task(task, window, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pane-back").is_some());
+    tap("bottom-tab-more", cx);
+    swipe_back(cx);
+    assert!(cx.debug_bounds("more-page").is_none());
+    assert!(cx.debug_bounds("pane-back").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pane-back").is_none());
+}
+
+#[gpui::test]
 fn tapping_the_open_tab_returns_to_where_its_section_starts(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let (app, cx) = phone_shell(store, cx);

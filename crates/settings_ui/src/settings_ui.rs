@@ -220,6 +220,10 @@ impl SettingsHost {
         Self { browser_connection: Some(connection), ..Self::noop(cx) }
     }
 
+    pub(crate) fn is_browser(&self) -> bool {
+        self.browser_connection.is_some()
+    }
+
     /// A host that offers nothing beyond the preferences themselves.
     pub fn noop(cx: &mut App) -> Self {
         let plugin_settings_view: AnyView = cx.new(|_| EmptyHostView).into();
@@ -756,7 +760,7 @@ impl SettingsWindow {
     }
 
     fn offers(&self, page: Page) -> bool {
-        self.host.browser_connection.is_none() || !page.needs_desktop()
+        !self.host.is_browser() || !page.needs_desktop()
     }
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {

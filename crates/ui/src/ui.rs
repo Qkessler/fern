@@ -19,6 +19,7 @@ pub use color::Color;
 pub use components::*;
 pub use focus_restorer::FocusRestorer;
 pub use icons::IconName;
+pub use motion::TouchHighlight;
 pub use swipe::{Swipe, on_swipe, tap_outside};
 pub use test_id::TestId;
 #[cfg(any(test, feature = "test-hooks"))]

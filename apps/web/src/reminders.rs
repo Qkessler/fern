@@ -4,15 +4,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use app_shell::AppShell;
-use app_shell::notices::{Notice, fired};
+use app_shell::notices::{CHECKED_AT, Notice, STAMP_FORMAT, checked_at, fired};
 use chrono::{Local, NaiveDateTime};
 use desktop_common::logging::ResultExt as _;
 use fern_core::Store;
 use gpui::Context;
 
 const CHECK_EVERY: Duration = Duration::from_secs(20);
-const CHECKED_AT: &str = "reminders_checked_at";
-const STAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 pub fn start(store: Rc<Store>, cx: &mut Context<AppShell>) {
     cx.spawn(async move |shell, cx| {
@@ -44,11 +42,6 @@ fn show(shell: &mut AppShell, notices: Vec<Notice>, cx: &mut Context<AppShell>) 
         shell.add_notices(notices.clone(), cx);
         shell.push_active_alerts(notices, cx);
     }
-}
-
-fn checked_at(store: &Store) -> Option<NaiveDateTime> {
-    let stamp = store.setting(CHECKED_AT).log_err("reminders").flatten()?;
-    NaiveDateTime::parse_from_str(&stamp, STAMP_FORMAT).ok()
 }
 
 fn note_checked(store: &Store, at: NaiveDateTime) {

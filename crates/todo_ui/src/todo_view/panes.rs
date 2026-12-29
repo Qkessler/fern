@@ -96,6 +96,10 @@ impl TodoView {
         true
     }
 
+    pub fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.list_focus, cx);
+    }
+
     /// To the tasks, from the lists before them or the details after them.
     pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panes.shows(Pane::Details) {

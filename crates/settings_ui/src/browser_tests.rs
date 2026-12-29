@@ -94,16 +94,31 @@ fn a_phone_shows_the_list_of_pages_then_one_page_and_goes_back(cx: &mut TestAppC
     assert_eq!(dismissals.get(), 1);
 }
 
-fn swipe_back(cx: &mut gpui::VisualTestContext) {
-    use gpui::TouchPhase::*;
-    for (phase, x) in [(Started, 6.), (Moved, 40.), (Moved, 120.), (Ended, 120.)] {
-        let position = gpui::point(gpui::px(x), gpui::px(420.));
+fn touch(steps: &[(gpui::TouchPhase, f32)], y: gpui::Pixels, cx: &mut gpui::VisualTestContext) {
+    for (phase, x) in steps {
+        let position = gpui::point(px(*x), y);
         cx.update(|window, cx| {
-            let touch = gpui::TouchEvent { id: gpui::TouchId(1), phase, position, ..Default::default() };
+            let touch = gpui::TouchEvent { id: gpui::TouchId(1), phase: *phase, position, ..Default::default() };
             window.dispatch_event(gpui::PlatformInput::Touch(touch), cx);
         });
         cx.run_until_parked();
     }
+}
+
+fn swipe_back(cx: &mut gpui::VisualTestContext) {
+    use gpui::TouchPhase::*;
+    touch(&[(Started, 6.), (Moved, 40.), (Moved, 120.), (Ended, 120.)], px(420.), cx);
+}
+
+#[gpui::test]
+fn a_finger_opens_a_choice_from_anywhere_in_its_row(cx: &mut TestAppContext) {
+    let (_, cx) = open_embedded(390., 844., cx);
+    click("settings-date-time", cx);
+    cx.update(|_, cx| ui::InputMode::Touch.set(cx));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("settings-row-TimeFormat").unwrap();
+    touch(&[(gpui::TouchPhase::Started, 24.), (gpui::TouchPhase::Ended, 24.)], row.center().y, cx);
+    assert!(cx.debug_bounds("bottom-sheet").is_some());
 }
 
 #[gpui::test]

@@ -44,7 +44,7 @@ pub use sidebar::Section;
 use notices::{Notice, Notices};
 
 /// What the shell can't do on its own because it differs between the desktop and a browser. The
-/// shell calls these while it is being updated, so they must not update it in turn.
+/// shell calls these while it is being updated, so they must not read or update it in turn.
 pub trait ShellPlatform {
     /// Closes the topmost thing the platform shows over the shell. False when there is none.
     fn dismiss_overlay(&self, _: &mut Window, _: &mut App) -> bool {
@@ -609,7 +609,7 @@ impl AppShell {
                 (page.unmount)(cx);
             }
         }
-        self.more_open = false;
+        let left_more = std::mem::take(&mut self.more_open);
         self.todo.update(cx, |todo, cx| todo.stop_search(cx));
         let plugin_target = match &section {
             Section::Plugin { plugin_id, view_id } => Some((plugin_id.clone(), view_id.clone())),
@@ -631,6 +631,8 @@ impl AppShell {
             && let Some(widget) = self.builtin_section(&self.section)
         {
             widget.focus_section(window, cx);
+        } else if left_more {
+            self.focus_section(window, cx);
         }
         cx.notify();
         true
@@ -895,6 +897,10 @@ impl AppShell {
             self.close_statistics(cx);
             return true;
         }
+        // The section under More is out of sight.
+        if self.more_open && WidthClass::of(window) == WidthClass::Compact {
+            return false;
+        }
         match &self.section {
             Section::Tasks | Section::Search => {
                 self.todo.update(cx, |todo, cx| todo.dismiss_transient(window, cx))
@@ -933,6 +939,16 @@ impl AppShell {
         }
     }
 
+    /// Moves the focus to the current section after something over it has gone, without opening a
+    /// phone's keyboard.
+    pub fn focus_section(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.section, Section::Tasks | Section::Search) {
+            self.todo.update(cx, |todo, cx| todo.focus_list(window, cx));
+        } else if let Some(widget) = self.builtin_section(&self.section) {
+            widget.focus_section(window, cx);
+        }
+    }
+
     fn close_or_go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.dismiss_any_transient(window, cx) || self.go_back(window, cx)
     }
@@ -946,20 +962,28 @@ impl AppShell {
         }
     }
 
-    /// From More to the section, or in a compact window from one of the section's panes to the one
-    /// under it.
+    /// In a compact window: from one of the section's panes to the one under it, from a section
+    /// without a tab to More, and from More to a section with one.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if WidthClass::of(window) != WidthClass::Compact {
             return false;
         }
-        if std::mem::take(&mut self.more_open) {
-            cx.notify();
+        let has_tab = self.has_tab(&self.section, cx);
+        if self.more_open {
+            if has_tab {
+                self.more_open = false;
+                self.focus_section(window, cx);
+                cx.notify();
+            }
+            return has_tab;
+        }
+        if self.builtin_section(&self.section).is_some_and(|widget| widget.go_back(window, cx)) {
             return true;
         }
-        self.builtin_sections()
-            .into_iter()
-            .find_map(|(section, widget)| (section == self.section).then_some(widget))
-            .is_some_and(|widget| widget.go_back(window, cx))
+        if !has_tab {
+            self.open_more(window, cx);
+        }
+        !has_tab
     }
 
     fn minimize_window(&mut self, _: &MinimizeWindow, window: &mut Window, cx: &mut Context<Self>) {

@@ -81,6 +81,8 @@ impl WebShell {
             this.store.set_setting(CONNECT_LATER, "1").log_err("shell");
             if let Some(settings) = &this.settings {
                 window.focus(&settings.view.focus_handle(cx), cx);
+            } else if let Some(shell) = &this.shell {
+                shell.update(cx, |shell, cx| shell.focus_section(window, cx));
             }
             cx.notify();
         });

@@ -33,6 +33,10 @@ impl AppShell {
             .collect()
     }
 
+    pub(super) fn has_tab(&self, section: &Section, cx: &App) -> bool {
+        tab_sections(&self.shown_sections(cx)).contains(section)
+    }
+
     /// Typing needs the room, and the keyboard would push the tabs up over the text.
     pub(super) fn shows_tabs(&self, window: &Window) -> bool {
         let keyboard_open = adaptive::covered_bottom(window) > window.insets().safe_area.bottom;
@@ -67,7 +71,7 @@ impl AppShell {
             .into_any_element()
     }
 
-    fn open_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_to_leave_calendar(window, cx) {
             self.more_open = true;
             window.focus(&self.more_focus, cx);

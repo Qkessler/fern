@@ -8,7 +8,7 @@ pub use accents::{Bar, CopyMark, Hover, Pin, alert};
 mod controls;
 mod text;
 pub use text::{Counter, Disclosure, disclosure, strike};
-pub use controls::Feedback;
+pub use controls::{Feedback, TouchHighlight};
 pub use controls::{Indicator, Playback};
 
 use std::time::Duration;

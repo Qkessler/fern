@@ -346,11 +346,18 @@ impl SettingsWindow {
             )
         });
         let hover_bg = cx.theme().colors().element_hover;
+        // A finger may open it from anywhere in the row.
+        let touch = ui::InputMode::of(cx).is_touch();
+        let toggle = cx.listener(move |this, _, _, cx| this.set_menu((!open).then_some(menu), cx));
+        let (row_click, value_click) = if touch { (Some(toggle), None) } else { (None, Some(toggle)) };
         h_flex()
+            .id(SharedString::from(format!("settings-row-{label}")))
             .debug_selector(|| format!("settings-row-{menu:?}"))
+            .relative()
             .h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .gap_2()
+            .when_some(row_click, |row, click| row.child(ui::TouchHighlight::new("press")).on_click(click))
             .child(div().flex_1().child(Label::new(label)))
             .child(
                 h_flex()
@@ -374,9 +381,7 @@ impl SettingsWindow {
                             .size(IconSize::XSmall)
                             .color(Color::Muted),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_menu((!open).then_some(menu), cx)
-                    }))
+                    .when_some(value_click, |value, click| value.on_click(click))
                     .children(dropdown),
             )
             .into_any_element()
@@ -688,11 +693,18 @@ impl SettingsWindow {
             )
         });
         let hover_bg = cx.theme().colors().element_hover;
+        // A finger may open it from anywhere in the row.
+        let touch = ui::InputMode::of(cx).is_touch();
+        let toggle = cx.listener(move |this, _, _, cx| this.set_menu((!open).then_some(menu), cx));
+        let (row_click, value_click) = if touch { (Some(toggle), None) } else { (None, Some(toggle)) };
         h_flex()
+            .id(SharedString::from(format!("settings-row-{label}")))
             .debug_selector(|| format!("settings-row-{menu:?}"))
+            .relative()
             .h(touch_size(px(ROW_HEIGHT), cx))
             .px_4()
             .gap_2()
+            .when_some(row_click, |row, click| row.child(ui::TouchHighlight::new("press")).on_click(click))
             .children(icon.map(|icon| Icon::new(icon).color(Color::Muted)))
             .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
             .child(
@@ -715,9 +727,7 @@ impl SettingsWindow {
                             .size(IconSize::XSmall)
                             .color(Color::Muted),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_menu((!open).then_some(menu), cx)
-                    }))
+                    .when_some(value_click, |value, click| value.on_click(click))
                     .children(dropdown),
             )
             .into_any_element()
@@ -1311,7 +1321,7 @@ impl SettingsWindow {
                 cx,
             )
         });
-        let in_browser = self.host.browser_connection.is_some();
+        let in_browser = self.host.is_browser();
         let body = body.children(self.own_title(strings.notifications_page, window)).when(!in_browser, |body| body.child(
             page_group(colors.surface_background).children(
                 strings
@@ -1776,7 +1786,7 @@ impl SettingsWindow {
     /// The command line tool, backups and diagnostics, which need the device's files.
     #[cfg(not(target_arch = "wasm32"))]
     fn render_device_data(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.host.browser_connection.is_some() {
+        if self.host.is_browser() {
             return body;
         }
         let strings = i18n::t(cx);

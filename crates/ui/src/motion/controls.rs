@@ -1,10 +1,11 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, BoxShadow, ElementId, HitboxBehavior, Hsla, IntoElement, LongPressEvent, MouseButton,
+    App, Bounds, BoxShadow, ElementId, HitboxBehavior, Hsla, IntoElement, LongPressEvent, MouseButton, MouseUpEvent,
     Pixels, ScrollWheelEvent, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, fill,
-    point, px, size,
+    point, px, size, RenderOnce,
 };
+use theme::ActiveTheme as _;
 
 use super::{MICRO, NORMAL, Track, state, tint, values};
 use crate::InputMode;
@@ -119,6 +120,7 @@ fn show_touch(pointer: Rc<Cell<Pointer>>, owner: gpui::EntityId, hitbox: gpui::H
     };
     let release_to_scroll = set.clone();
     let release_to_menu = set.clone();
+    let release = set.clone();
     window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
         if phase.bubble() && event.phase == TouchPhase::Started {
             set(hitbox.is_hovered(window), cx);
@@ -134,6 +136,31 @@ fn show_touch(pointer: Rc<Cell<Pointer>>, owner: gpui::EntityId, hitbox: gpui::H
             release_to_menu(false, cx);
         }
     });
+    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+        if phase.capture() {
+            release(false, cx);
+        }
+    });
+}
+
+/// Shows a finger's press on its parent, which must be `relative()`. For rows that are not one of
+/// this crate's controls.
+#[derive(IntoElement)]
+pub struct TouchHighlight {
+    id: ElementId,
+}
+
+impl TouchHighlight {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self { id: id.into() }
+    }
+}
+
+impl RenderOnce for TouchHighlight {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hover = cx.theme().colors().element_hover;
+        Feedback::new(self.id, window, cx).surface(hover.opacity(0.), hover, None)
+    }
 }
 
 /// A selected child reports its bounds in prepaint. A sibling behind the children
