@@ -699,7 +699,9 @@ impl TodoView {
                     View::Filter(_) => (IconName::Layers, strings.no_tasks),
                     _ => (IconName::ListChecks, strings.no_tasks),
                 };
-                if can_add {
+                if can_add && ui::InputMode::of(cx).is_touch() {
+                    with_cta(EmptyState::new(icon, title)).into_any_element()
+                } else if can_add {
                     with_cta(EmptyState::new(icon, strings.empty_tasks_hint).title(title)).into_any_element()
                 } else {
                     EmptyState::new(icon, title).into_any_element()
@@ -970,6 +972,7 @@ impl TodoView {
             .child(
                 h_flex()
                     .id("undo-toast")
+                    .occlude()
                     .h(touch_size(px(40.), cx))
                     .px_4()
                     .gap_4()
@@ -982,6 +985,13 @@ impl TodoView {
                     .child(
                         div()
                             .id("undo-button")
+                            .test_id(|| "undo-button".to_owned())
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .mr(px(-16.))
+                            .px_4()
+                            .ml(px(-16.))
                             .cursor_pointer()
                             .child(Label::new(strings.undo).size(LabelSize::Small).color(Color::Accent))
                             .when(self.undo.is_some(), |el| el.on_click(cx.listener(|this, _, _, cx| this.apply_undo(cx)))),
