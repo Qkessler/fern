@@ -1,5 +1,7 @@
-//! Blocking Protocol v3 exchange. The caller owns authentication, cancellation
+//! Protocol v3 exchange over any [`SyncTransport`]. The caller owns authentication, cancellation
 //! and scheduling. A batch's incoming pages share one deferred-FK transaction.
+
+use std::future::Future;
 
 use anyhow::{Result, ensure};
 use fern_core::Store;
@@ -22,13 +24,56 @@ const MAX_BUFFERED_BYTES: usize = 512 * 1024 * 1024;
 const MAX_PULL_PAGES: usize = 4096;
 const MAX_PUSH_BATCHES: usize = 1024;
 
-/// `None` means the account or configuration changed while the exchange was
-/// in flight. Any incomplete pull must leave both stored cursors untouched.
+/// Carries one Protocol v3 request to the sync server and returns its JSON answer.
+pub trait SyncTransport {
+    fn post(&mut self, body: &Value) -> impl Future<Output = Result<Value>>;
+
+    /// Whether `error`, returned by [`post`](Self::post), means the answer exceeded the transport's
+    /// size limit. A read-only pull is then retried with fewer rows.
+    fn answer_too_large(error: &anyhow::Error) -> bool;
+}
+
+/// Blocking form of [`run_sync_exchange_async`] for background threads.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_sync_exchange(
     store: &Store,
     peer: SyncPeer,
     key: Option<&E2eeKey>,
-    mut post: impl FnMut(&Value) -> Result<Value>,
+    post: impl FnMut(&Value) -> Result<Value>,
+    still_valid: impl Fn(&Store) -> bool,
+) -> Result<Option<SyncOutcome>> {
+    use futures::FutureExt as _;
+
+    run_sync_exchange_async(store, peer, key, &mut BlockingTransport(post), still_valid)
+        .now_or_never()
+        .ok_or_else(|| anyhow::anyhow!("a blocking sync transport left its request pending"))?
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct BlockingTransport<Post>(Post);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<Post: FnMut(&Value) -> Result<Value>> SyncTransport for BlockingTransport<Post> {
+    fn post(&mut self, body: &Value) -> impl Future<Output = Result<Value>> {
+        std::future::ready((self.0)(body))
+    }
+
+    fn answer_too_large(error: &anyhow::Error) -> bool {
+        matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::BodyExceedsLimit(_)))
+    }
+}
+
+/// `None` means the account or configuration changed while the exchange was
+/// in flight. Any incomplete pull must leave both stored cursors untouched.
+///
+/// The store is only used between requests, never during one, so its owner can keep editing it while
+/// a request is pending. [`Store::has_unsent_changes`] then stays true until another exchange sends
+/// those edits. Dropping the future cancels the exchange the way a failed request does.
+pub async fn run_sync_exchange_async<Transport: SyncTransport>(
+    store: &Store,
+    peer: SyncPeer,
+    key: Option<&E2eeKey>,
+    transport: &mut Transport,
     still_valid: impl Fn(&Store) -> bool,
 ) -> Result<Option<SyncOutcome>> {
     let mut total = SyncOutcome::default();
@@ -55,15 +100,12 @@ pub fn run_sync_exchange(
             if !still_valid(store) {
                 return Ok(None);
             }
-            let answer = match post(&body) {
+            let answer = match transport.post(&body).await {
                 Err(err)
                     if peer == SyncPeer::SelfHosted
                         && !pushing
                         && rows > 1
-                        && matches!(
-                            err.downcast_ref::<ureq::Error>(),
-                            Some(ureq::Error::BodyExceedsLimit(_))
-                        ) =>
+                        && Transport::answer_too_large(&err) =>
                 {
                     rows /= 2;
                     continue;
@@ -125,6 +167,9 @@ mod tests {
     use super::*;
     use fern_core::sync::SyncConfig;
     use fern_server::Server;
+    use futures::StreamExt as _;
+    use futures::channel::{mpsc, oneshot};
+    use futures::executor::block_on;
     use serde_json::json;
 
     #[test]
@@ -404,6 +449,178 @@ mod tests {
             assert_eq!(calls, 1);
             assert!(store.has_unsent_changes()?);
         }
+        Ok(())
+    }
+
+    struct ThreadedTransport {
+        config: SyncConfig,
+        answered: Option<mpsc::UnboundedSender<oneshot::Sender<()>>>,
+    }
+
+    impl ThreadedTransport {
+        fn new(config: &SyncConfig) -> Self {
+            Self { config: config.clone(), answered: None }
+        }
+
+        fn pausing(config: &SyncConfig) -> (Self, mpsc::UnboundedReceiver<oneshot::Sender<()>>) {
+            let (answered, paused) = mpsc::unbounded();
+            (Self { config: config.clone(), answered: Some(answered) }, paused)
+        }
+    }
+
+    impl SyncTransport for ThreadedTransport {
+        async fn post(&mut self, body: &Value) -> Result<Value> {
+            let (config, body) = (self.config.clone(), body.clone());
+            let (sender, answer) = oneshot::channel();
+            std::thread::spawn(move || sender.send(crate::sync::post(&config, &body)).ok());
+            let answer = answer.await?;
+            if let Some(answered) = &self.answered {
+                let (resume, resumed) = oneshot::channel();
+                answered.unbounded_send(resume)?;
+                resumed.await?;
+            }
+            answer
+        }
+
+        fn answer_too_large(_: &anyhow::Error) -> bool {
+            false
+        }
+    }
+
+    fn start_server() -> Result<SyncConfig> {
+        let http = tiny_http::Server::http("127.0.0.1:0").map_err(anyhow::Error::msg)?;
+        let config = SyncConfig {
+            server: format!("http://{}", http.server_addr()),
+            token: "async-exchange-test-only".into(),
+            ..Default::default()
+        };
+        let token = config.token.clone();
+        let server = Server::open_in_memory()?;
+        std::thread::spawn(move || fern_server::serve(&http, server, &token));
+        Ok(config)
+    }
+
+    async fn sync_over<Transport: SyncTransport>(
+        store: &Store,
+        key: Option<&E2eeKey>,
+        transport: &mut Transport,
+    ) -> Result<SyncOutcome> {
+        let outcome = run_sync_exchange_async(store, SyncPeer::SelfHosted, key, transport, |_| true).await?;
+        outcome.ok_or_else(|| anyhow::anyhow!("the exchange was cancelled"))
+    }
+
+    #[test]
+    fn async_exchange_carries_edits_both_ways_through_a_real_server() -> Result<()> {
+        for key in [None, Some(E2eeKey::from_raw_bytes([23; 32]))] {
+            let config = start_server()?;
+            let transport = &mut ThreadedTransport::new(&config);
+            let (phone, laptop) = (Store::open_in_memory()?, Store::open_in_memory()?);
+            for number in 0..70 {
+                laptop.add_task(&format!("Task {number}"))?;
+            }
+            let shared = laptop.add_task("Renew the passport")?;
+            block_on(async {
+                sync_over(&laptop, key.as_ref(), transport).await?;
+                assert_eq!(sync_over(&phone, key.as_ref(), transport).await?.applied, 71);
+                phone.set_completed(shared.id, true)?;
+                sync_over(&phone, key.as_ref(), transport).await?;
+                assert_eq!(sync_over(&laptop, key.as_ref(), transport).await?.applied, 1);
+                anyhow::Ok(())
+            })?;
+            assert!(laptop.task(shared.id)?.unwrap().completed_at.is_some());
+            assert!(!phone.has_unsent_changes()?);
+            assert!(!laptop.has_unsent_changes()?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn edits_made_while_a_request_is_pending_survive_and_are_sent_next_time() -> Result<()> {
+        for key in [None, Some(E2eeKey::from_raw_bytes([29; 32]))] {
+            let config = start_server()?;
+            let (phone, laptop) = (Store::open_in_memory()?, Store::open_in_memory()?);
+            laptop.add_task("From the laptop")?;
+            block_on(sync_over(&laptop, key.as_ref(), &mut ThreadedTransport::new(&config)))?;
+
+            let draft = phone.add_task("Draft")?;
+            let (mut transport, mut paused) = ThreadedTransport::pausing(&config);
+            let edit_mid_exchange = async {
+                let resume = paused.next().await.expect("the exchange sent no request");
+                phone.set_title(draft.id, "Edited while syncing")?;
+                let added = phone.add_task("Added while syncing")?;
+                resume.send(()).ok();
+                anyhow::Ok(added)
+            };
+            let (outcome, added) =
+                block_on(async { futures::join!(sync_over(&phone, key.as_ref(), &mut transport), edit_mid_exchange) });
+            let added = added?;
+            assert_eq!(outcome?.applied, 1);
+            assert_eq!(phone.task(draft.id)?.unwrap().title, "Edited while syncing");
+            assert_eq!(phone.tasks()?.len(), 3);
+            assert!(phone.has_unsent_changes()?);
+
+            let transport = &mut ThreadedTransport::new(&config);
+            block_on(sync_over(&laptop, key.as_ref(), transport))?;
+            assert_eq!(laptop.task(draft.id)?.unwrap().title, "Draft");
+            assert!(laptop.task(added.id)?.is_none());
+
+            block_on(sync_over(&phone, key.as_ref(), transport))?;
+            assert!(!phone.has_unsent_changes()?);
+            block_on(sync_over(&laptop, key.as_ref(), transport))?;
+            assert_eq!(laptop.task(draft.id)?.unwrap().title, "Edited while syncing");
+            assert_eq!(laptop.task(added.id)?.unwrap().title, "Added while syncing");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_to_a_task_in_the_pending_answer_wins_and_reaches_the_other_device() -> Result<()> {
+        let config = start_server()?;
+        let transport = &mut ThreadedTransport::new(&config);
+        let (phone, laptop) = (Store::open_in_memory()?, Store::open_in_memory()?);
+        let shared = laptop.add_task("Original")?;
+        block_on(sync_over(&laptop, None, transport))?;
+        block_on(sync_over(&phone, None, transport))?;
+        laptop.set_title(shared.id, "From the laptop")?;
+        laptop.set_notes(shared.id, "Laptop notes")?;
+        block_on(sync_over(&laptop, None, transport))?;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        let (mut pausing, mut paused) = ThreadedTransport::pausing(&config);
+        let edit_mid_exchange = async {
+            let resume = paused.next().await.expect("the exchange sent no request");
+            phone.set_title(shared.id, "From the phone")?;
+            resume.send(()).ok();
+            anyhow::Ok(())
+        };
+        let (outcome, edited) =
+            block_on(async { futures::join!(sync_over(&phone, None, &mut pausing), edit_mid_exchange) });
+        edited?;
+        outcome?;
+        assert_eq!(phone.task(shared.id)?.unwrap().title, "From the phone");
+        assert!(phone.has_unsent_changes()?);
+
+        block_on(sync_over(&phone, None, transport))?;
+        block_on(sync_over(&laptop, None, transport))?;
+        assert_eq!(laptop.task(shared.id)?.unwrap().title, "From the phone");
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_a_pending_exchange_acknowledges_nothing() -> Result<()> {
+        let config = start_server()?;
+        let store = Store::open_in_memory()?;
+        store.add_task("Pending")?;
+        let (mut transport, mut paused) = ThreadedTransport::pausing(&config);
+        block_on(async {
+            let exchange = std::pin::pin!(sync_over(&store, None, &mut transport));
+            let stopped = futures::future::select(exchange, paused.next()).await;
+            assert!(matches!(stopped, futures::future::Either::Right(_)));
+        });
+        assert!(store.has_unsent_changes()?);
+        assert_eq!(store.sync_seen_position()?, 0);
+        block_on(sync_over(&store, None, &mut ThreadedTransport::new(&config)))?;
+        assert!(!store.has_unsent_changes()?);
         Ok(())
     }
 }

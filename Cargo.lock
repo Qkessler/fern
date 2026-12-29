@@ -1449,6 +1449,7 @@ dependencies = [
  "fern_core",
  "fern_i18n",
  "fern_server",
+ "futures",
  "gpui",
  "serde",
  "serde_json",
