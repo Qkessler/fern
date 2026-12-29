@@ -51,6 +51,11 @@ pub(super) struct StatsPage {
 /// The Statistics page's cards and charts, as tall as the original's.
 pub(super) const CARD_HEIGHT: f32 = 323.;
 const CHART_HEIGHT: f32 = 240.;
+const CARD_PADDING: f32 = 16.;
+/// Narrower windows, such as a small tablet's, have the cards below each other.
+const CARD_PAIRS_FROM: gpui::Pixels = px(740.);
+/// Beside the cards in a compact window.
+const COMPACT_PADDING: f32 = 12.;
 
 /// Splits a template such as "{tasks} Tasks   {completed} Completed" into its pieces, each
 /// marked whether it is one of the filled-in counts.
@@ -68,6 +73,38 @@ pub(super) fn summary_parts(template: &str, counts: &[(&str, String)]) -> Vec<(S
         parts.push((rest.to_owned(), false));
     }
     parts
+}
+
+/// How the cards adapt to the window.
+#[derive(Clone, Copy)]
+pub(super) struct Fit {
+    /// The cards are below each other.
+    stacked: bool,
+    /// Half of the page is too narrow for the original's measures.
+    pub(super) tight: bool,
+}
+
+impl Fit {
+    fn of(window: &Window) -> Self {
+        let stacked = window.viewport_size().width < CARD_PAIRS_FROM;
+        Self { stacked, tight: WidthClass::of(window) != WidthClass::Expanded }
+    }
+
+    /// As tall as the original's beside another card, and as its content alone.
+    fn card_height(self) -> gpui::Pixels {
+        if self.stacked { px(0.) } else { px(CARD_HEIGHT) }
+    }
+}
+
+/// Cards beside each other, or below each other.
+fn card_row(stacked: bool) -> gpui::Div {
+    // A grid gives each its own height, where a flex column would shrink what fills a row.
+    div().gap_4().map(|el| if stacked { el.grid().grid_cols(1) } else { el.flex() })
+}
+
+/// A donut with its legend beside it, or below it.
+pub(super) fn donut_row(stacked: bool) -> gpui::Div {
+    div().flex().py_2().gap_6().items_center().justify_center().when(stacked, |el| el.flex_col())
 }
 
 impl FocusView {
@@ -113,10 +150,11 @@ impl FocusView {
 
     /// Building the year grid and bucketing sessions is only necessary on this tab.
     fn render_focus_tab(
-        &self, el: gpui::Div, page: StatsPage, today: NaiveDate, cx: &mut Context<Self>,
+        &self, el: gpui::Div, page: StatsPage, today: NaiveDate, window: &Window, cx: &mut Context<Self>,
     ) -> gpui::Div {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
+        let fit = Fit::of(window);
         let stats = if self.session_summary.day == today {
             self.session_summary.stats
         } else {
@@ -158,36 +196,42 @@ impl FocusView {
         let full = |m: i64| localized_duration_parts(fern_core::focus::duration_parts_full(m), strings);
         let overview = card()
             .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(strings.focus_overview))
-            .child(
-                h_flex()
-                    .child(overview_item(
-                        vec![(stats.today_count as i64, None)],
-                        strings.focus_today_pomo,
-                        Some((strings.stats_from_yesterday.replace("{n}", &count_change.abs().to_string()), count_change)),
-                    ))
-                    .child(rule())
-                    .child(overview_item(vec![(stats.total_count as i64, None)], strings.focus_total_pomo, None))
-                    .child(rule())
-                    .child(overview_item(
-                        full(stats.today_minutes),
-                        strings.focus_today_focus,
-                        Some((
-                            strings.stats_from_yesterday.replace(
-                                "{n}",
-                                &format!(
-                                    "{}{} {}{}",
-                                    minutes_change.abs() / 60,
-                                    strings.duration_hour_short,
-                                    minutes_change.abs() % 60,
-                                    strings.duration_min_short,
-                                ),
-                            ),
-                            minutes_change,
-                        )),
-                    ))
-                    .child(rule())
-                    .child(overview_item(full(stats.total_minutes), strings.focus_total_duration, None)),
-            );
+            .child({
+                let duration_change = format!(
+                    "{}{} {}{}",
+                    minutes_change.abs() / 60,
+                    strings.duration_hour_short,
+                    minutes_change.abs() % 60,
+                    strings.duration_min_short,
+                );
+                let changed = |by: &str, change: i64| Some((strings.stats_from_yesterday.replace("{n}", by), change));
+                let today_count = overview_item(
+                    vec![(stats.today_count as i64, None)],
+                    strings.focus_today_pomo,
+                    changed(&count_change.abs().to_string(), count_change),
+                );
+                let total_count = overview_item(vec![(stats.total_count as i64, None)], strings.focus_total_pomo, None);
+                let today_minutes = overview_item(
+                    full(stats.today_minutes),
+                    strings.focus_today_focus,
+                    changed(&duration_change, minutes_change),
+                );
+                let total_minutes = overview_item(full(stats.total_minutes), strings.focus_total_duration, None);
+                if fit.stacked {
+                    let pair = |first: Div, second: Div| div().flex().gap_2().children([first, second]);
+                    v_flex().gap_4().child(pair(today_count, today_minutes)).child(pair(total_count, total_minutes)).into_any_element()
+                } else {
+                    h_flex()
+                        .child(today_count)
+                        .child(rule())
+                        .child(total_count)
+                        .child(rule())
+                        .child(today_minutes)
+                        .child(rule())
+                        .child(total_minutes)
+                        .into_any_element()
+                }
+            });
 
         // Trends: minutes per day of the chosen week.
         const CHART: f32 = 140.;
@@ -224,12 +268,12 @@ impl FocusView {
                 })))
         };
         let trends = card()
-            .min_h(px(CARD_HEIGHT))
+            .min_h(fit.card_height())
             .flex_1()
             .min_w_0()
             .child(
                 h_flex()
-                    .child(div().flex_1().child(Label::new(strings.stats_trends).weight(FontWeight::SEMIBOLD)))
+                    .child(div().flex_1().min_w_0().child(Label::new(strings.stats_trends).weight(FontWeight::SEMIBOLD).when(fit.tight, |label| label.truncate())))
                     .child(nav(
                         "trends",
                         week_label,
@@ -265,12 +309,12 @@ impl FocusView {
         let accent = theme.colors().accent;
         let grid_line = theme.colors().border_variant;
         let timeline = card()
-            .min_h(px(CARD_HEIGHT))
+            .min_h(fit.card_height())
             .flex_1()
             .min_w_0()
             .child(
                 h_flex()
-                    .child(div().flex_1().child(Label::new(strings.stats_timeline).weight(FontWeight::SEMIBOLD)))
+                    .child(div().flex_1().min_w_0().child(Label::new(strings.stats_timeline).weight(FontWeight::SEMIBOLD).when(fit.tight, |label| label.truncate())))
                     .child(nav(
                         "timeline",
                         timeline_label,
@@ -336,12 +380,12 @@ impl FocusView {
         let hours_top = hours.iter().copied().max().unwrap_or(0).max(1) as f32;
         let most = hours.iter().enumerate().max_by_key(|(_, m)| **m).filter(|(_, m)| **m > 0).map(|(h, _)| h);
         let most_focused = card()
-            .min_h(px(CARD_HEIGHT))
+            .min_h(fit.card_height())
             .flex_1()
             .min_w_0()
             .child(
                 h_flex()
-                    .child(div().flex_1().child(Label::new(strings.stats_most_focused).weight(FontWeight::SEMIBOLD)))
+                    .child(div().flex_1().min_w_0().child(Label::new(strings.stats_most_focused).weight(FontWeight::SEMIBOLD).when(fit.tight, |label| label.truncate())))
                     .child(nav(
                         "most",
                         crate::calendar::month_title(page.month, strings),
@@ -376,8 +420,14 @@ impl FocusView {
         let year_days = fern_core::focus::minutes_by_day(&self.sessions, first, 366);
         let in_year = (0..366).take_while(|i| (first + chrono::Duration::days(*i as i64)).year() == page.year).count();
         const PER_COLUMN: usize = 15;
-        const CELL: f32 = 13.;
         let columns = in_year.div_ceil(PER_COLUMN);
+        const GAP: f32 = 3.;
+        let cell = if fit.stacked {
+            let inside_card = f32::from(window.viewport_size().width) - 2. * (COMPACT_PADDING + CARD_PADDING);
+            (inside_card / columns as f32 - GAP).min(13.)
+        } else {
+            13.
+        };
         let month_column = |month: u32| {
             NaiveDate::from_ymd_opt(page.year, month, 1).map_or(0, |d| (d - first).num_days() as usize / PER_COLUMN)
         };
@@ -391,32 +441,33 @@ impl FocusView {
             (300, format!(">5{h}")),
         ];
         let year_grid = card()
-            .min_h(px(CARD_HEIGHT))
+            .min_h(fit.card_height())
             .flex_1()
             .min_w_0()
             .child(
                 h_flex()
-                    .child(div().flex_1().child(Label::new(strings.stats_year_grids).weight(FontWeight::SEMIBOLD)))
+                    .child(div().flex_1().min_w_0().child(Label::new(strings.stats_year_grids).weight(FontWeight::SEMIBOLD).when(fit.tight, |label| label.truncate())))
                     .child(nav("year", page.year.to_string(), |p| p.year -= 1, |p| p.year += 1, cx)),
             )
             .child(
                 div().relative().h(px(14.)).children([1u32, 4, 7, 10].map(|month| {
                     div()
                         .absolute()
-                        .left(px(month_column(month) as f32 * (CELL + 3.)))
+                        .left(px(month_column(month) as f32 * (cell + GAP)))
                         .child(Label::new(strings.months_short[month as usize - 1]).size(LabelSize::XSmall).color(Color::Muted))
                 })),
             )
             .child(
-                h_flex()
-                    .items_end()
+                div()
+                    .flex()
+                    .map(|el| if fit.stacked { el.flex_col() } else { el.items_end() })
                     .gap_3()
-                    .child(h_flex().gap(px(3.)).children((0..columns).map(|column| {
-                        v_flex().gap(px(3.)).children((0..PER_COLUMN).map(|row| {
+                    .child(h_flex().gap(px(GAP)).children((0..columns).map(|column| {
+                        v_flex().gap(px(GAP)).children((0..PER_COLUMN).map(|row| {
                             let index = column * PER_COLUMN + row;
                             div()
                                 .id(SharedString::from(format!("focus-year-cell-{index}")))
-                                .size(px(CELL))
+                                .size(px(cell))
                                 .rounded(px(2.))
                                 .when(index < in_year, |el| {
                                     let day = first + chrono::Duration::days(index as i64);
@@ -426,7 +477,7 @@ impl FocusView {
                                 })
                         }))
                     })))
-                    .child(v_flex().gap_0p5().children(legend.map(|(minutes, label)| {
+                    .child(div().flex().map(|el| if fit.stacked { el.gap_3() } else { el.flex_col().gap_0p5() }).children(legend.map(|(minutes, label)| {
                         h_flex()
                             .gap_1()
                             .child(div().size(px(8.)).rounded(px(1.)).bg(shade(minutes)))
@@ -437,50 +488,51 @@ impl FocusView {
         el
             .child(overview)
             .child(
-                h_flex()
-                    .items_stretch()
-                    .gap_4()
-                    .child(div().flex_1().min_w_0().child(self.render_focus_details(page, today, cx)))
-                    // Focus Record beside Details, as in the original.
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .p_4()
-                            .gap_2()
-                            .rounded(px(10.))
-                            .bg(theme.colors().surface_background)
-                            .min_h(px(CARD_HEIGHT))
-                            .child(self.render_record_header(false, cx))
-                            .child({
-                                let records = self.render_record(strings, cx);
-                                if records.is_empty() {
-                                    div()
-                                        .flex_1()
-                                        .w_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(ui::EmptyState::new(IconName::Timer, strings.focus_no_record))
+                card_row(fit.stacked)
+                    .child(div().flex_1().min_w_0().child(self.render_focus_details(page, today, fit, cx)))
+                    // Focus Record beside Details, as in the original. Alone in its row its list would
+                    // catch the finger that scrolls the page, and the timer has a page for it.
+                    .when(!fit.stacked, |row| {
+                        row.child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .p_4()
+                                .gap_2()
+                                .rounded(px(10.))
+                                .bg(theme.colors().surface_background)
+                                .min_h(px(CARD_HEIGHT))
+                                .child(self.render_record_header(false, cx))
+                                .child({
+                                    let records = self.render_record(strings, true, cx);
+                                    if records.is_empty() {
+                                        div()
+                                            .flex_1()
+                                            .w_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(ui::EmptyState::new(IconName::Timer, strings.focus_no_record))
+                                            .into_any_element()
+                                    } else {
+                                        v_scroll(
+                                            "stats-focus-record-scroll",
+                                            v_flex()
+                                                .id("stats-focus-record")
+                                                .pr(px(14.))
+                                                .children(records),
+                                        )
+                                        .max_h(px(200.))
+                                        .compact()
                                         .into_any_element()
-                                } else {
-                                    v_scroll(
-                                        "stats-focus-record-scroll",
-                                        v_flex()
-                                            .id("stats-focus-record")
-                                            .pr(px(14.))
-                                            .children(records),
-                                    )
-                                    .max_h(px(200.))
-                                    .compact()
-                                    .into_any_element()
-                                }
-                            }),
-                    ),
+                                    }
+                                }),
+                        )
+                    }),
             )
-            .child(h_flex().items_start().gap_4().child(trends).child(timeline))
+            .child(card_row(fit.stacked).when(!fit.stacked, |row| row.items_start()).child(trends).child(timeline))
             // Most Focused Time and Year Grids side by side, as in the original.
-            .child(h_flex().items_start().gap_4().child(most_focused).child(year_grid))
+            .child(card_row(fit.tight).when(!fit.tight, |row| row.items_start()).child(most_focused).child(year_grid))
     }
 
     /// The original's Statistics page for focus: overview, Trends, Most Focused Time and the year grid.
@@ -492,7 +544,32 @@ impl FocusView {
             .max(crate::title_bar::height(window, cx) + px(6.));
         let selection = ui::motion::Indicator::default();
         let narrow = window.viewport_size().width < px(890.);
-        let header = h_flex()
+        let compact = WidthClass::of(window) == WidthClass::Compact;
+        let tabs = h_flex()
+            .relative()
+            .when(compact, |el| el.flex_1())
+            .p(px(2.))
+            .rounded(px(18.))
+            .bg(theme.colors().surface_background)
+            .child(selection.background("stats-tab".into(), theme.colors().element_selected, None, px(16.)))
+            .children(strings.stats_tabs.iter().enumerate().map(|(i, label)| {
+                div()
+                    .id(SharedString::from(format!("stats-tab-{i}")))
+                    .test_id(move || format!("statistics-tab-{i}"))
+                    .px(px(if narrow { 7. } else { 15. }))
+                    .min_w_0()
+                    .h(ui::adaptive::touch_size(px(32.), cx))
+                    .when(compact, |el| el.flex_1().justify_center())
+                    .flex()
+                    .items_center()
+                    .rounded(px(16.))
+                    .cursor_pointer()
+                    .when(i == page.tab, |el| el.relative().child(selection.marker()))
+                    .when(i != page.tab, |el| el.hover(|s| s.bg(theme.colors().ghost_element_hover)))
+                    .child(Label::new(*label).size(if narrow { LabelSize::Small } else { LabelSize::Default }).truncate())
+                    .on_click(cx.listener(move |this, _, _, cx| this.update_stats(cx, |p| p.tab = i)))
+            }));
+        let header = |tabs| h_flex()
             .debug_selector(|| "statistics-header".to_owned())
             .w_full()
             .max_w(px(1024.))
@@ -506,26 +583,7 @@ impl FocusView {
                     .flex_1()
                     .when(!narrow, |el| el.child(div().text_size(px(28.)).font_weight(FontWeight::MEDIUM).child(strings.statistics))),
             ))
-            .child(h_flex().relative().p(px(2.)).rounded(px(18.)).bg(theme.colors().surface_background)
-                .child(selection.background("stats-tab".into(), theme.colors().element_selected, None, px(16.)))
-                .children(
-                strings.stats_tabs.iter().enumerate().map(|(i, label)| {
-                    div()
-                        .id(SharedString::from(format!("stats-tab-{i}")))
-                        .debug_selector(|| format!("statistics-tab-{i}"))
-                        .px(px(if narrow { 7. } else { 15. }))
-                        .min_w_0()
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(16.))
-                        .cursor_pointer()
-                        .when(i == page.tab, |el| el.relative().child(selection.marker()))
-                        .when(i != page.tab, |el| el.hover(|s| s.bg(theme.colors().ghost_element_hover)))
-                        .child(Label::new(*label).size(if narrow { LabelSize::Small } else { LabelSize::Default }).truncate())
-                        .on_click(cx.listener(move |this, _, _, cx| this.update_stats(cx, |p| p.tab = i)))
-                }),
-            ))
+            .child(tabs)
             .child(desktop_common::window_chrome::macos_window_drag_area(
                 div().id("statistics-header-spacer-drag").flex_1().h(px(40.)),
             ))
@@ -543,23 +601,43 @@ impl FocusView {
                     .cursor_pointer()
                     .child(Label::new(strings.done).color(Color::OnAccent))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.stats = None;
-                        cx.emit(StatsClosed);
-                        cx.notify();
+                        this.close_stats(cx);
                     })),
             );
+        let header = if compact {
+            h_flex()
+                .debug_selector(|| "statistics-header".to_owned())
+                .w_full()
+                .flex_none()
+                .h(px(60.))
+                .pl_2()
+                .pr(px(COMPACT_PADDING))
+                .gap_2()
+                .child(
+                    div().flex_none().test_id(|| "statistics-back".to_owned()).child(
+                        IconButton::new("stats-back", IconName::ChevronLeft)
+                            .aria_label(strings.back)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_stats(cx);
+                            })),
+                    ),
+                )
+                .child(tabs)
+        } else {
+            header(tabs)
+        };
 
         let content = v_flex()
             .debug_selector(|| "statistics-content".to_owned())
             .w_full()
             .max_w(px(1024.))
-            .px_8()
+            .px(px(if compact { COMPACT_PADDING } else { 32. }))
             .pb_5()
             .gap_4()
             .map(|el| match page.tab {
-                0 => el.children(self.render_overview_tab(page, today, cx)),
-                1 => el.children(self.render_task_tab(page, today, cx)),
-                _ => self.render_focus_tab(el, page, today, cx),
+                0 => el.children(self.render_overview_tab(page, today, Fit::of(window), cx)),
+                1 => el.children(self.render_task_tab(page, today, Fit::of(window), cx)),
+                _ => self.render_focus_tab(el, page, today, window, cx),
             });
 
         self.bind_focus_root(v_flex().relative().size_full(), cx)
@@ -584,16 +662,12 @@ impl FocusView {
                 .flex_1()
                 .min_h_0(),
             )
-            .children(self.render_record_dialog(cx))
-            .when(self.confirm_delete_all, |el| el.child(self.render_confirm_delete_all(cx)))
-            .when_some(self.confirm_delete_record.clone(), |el, (id, desc)| {
-                el.child(self.render_confirm_delete_record(id, desc, cx))
-            })
+            .children(self.render_dialogs(window, cx))
             .into_any_element()
     }
 
     /// The Statistics page's Overview tab: totals, recent curves and the week's habits.
-    fn render_overview_tab(&self, page: StatsPage, today: NaiveDate, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_overview_tab(&self, page: StatsPage, today: NaiveDate, fit: Fit, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let tasks = &self.stats_data.tasks;
@@ -621,10 +695,10 @@ impl FocusView {
                 .child(h_flex().items_end().gap(px(6.)).text_color(theme.colors().text_accent).font_weight(FontWeight::SEMIBOLD).children(parts.into_iter().map(|(n, unit)| {
                     h_flex()
                         .items_end()
-                        .child(div().text_size(px(30.)).line_height(px(36.)).child(n.to_string()))
-                        .children(unit.map(|u| div().text_size(px(16.)).line_height(px(16.)).mb(px(7.)).ml_0p5().child(u)))
+                        .child(div().text_size(px(if fit.tight { 22. } else { 30. })).line_height(px(if fit.tight { 28. } else { 36. })).child(n.to_string()))
+                        .children(unit.map(|u| div().text_size(px(if fit.tight { 13. } else { 16. })).line_height(px(16.)).mb(px(if fit.tight { 4. } else { 7. })).ml_0p5().child(u)))
                 })))
-                .child(Label::new(label).color(Color::Muted).truncate())
+                .child(Label::new(label).color(Color::Muted).when(fit.tight, |label| label.size(LabelSize::XSmall)).truncate())
         };
         let count = |n: i64| vec![(n, None)];
         let duration = |m: i64| localized_duration_parts(fern_core::focus::duration_parts_full(m), strings);
@@ -636,7 +710,7 @@ impl FocusView {
             ("{lists}", lists.len().to_string()),
             ("{days}", fern_core::stats::days_using(tasks, today).to_string()),
         ];
-        let summary = h_flex().children(summary_parts(strings.stats_summary, &counts).into_iter().map(|(text, count)| {
+        let summary = h_flex().when(fit.stacked, |el| el.flex_wrap()).children(summary_parts(strings.stats_summary, &counts).into_iter().map(|(text, count)| {
             Label::new(text).when(count, |l| l.weight(FontWeight::SEMIBOLD))
         }));
         // Each curve has its own Day / Week / Month switch, as in the original.
@@ -800,16 +874,15 @@ impl FocusView {
 
         vec![
             div()
-                .h(px(60.))
+                .map(|el| if fit.stacked { el.flex_col().gap_1().py_3() } else { el.h(px(60.)).items_center() })
                 .flex_none()
                 .px_4()
-                .items_center()
                 .rounded(px(10.))
                 .bg(theme.colors().surface_background)
                 .flex()
-                .child(div().flex_1().child(summary))
+                .child(div().map(|el| if fit.stacked { el.w_full() } else { el.flex_1() }).child(summary))
                 .child(
-                    h_flex().gap_1().children({
+                    h_flex().gap_1().when(fit.stacked, |el| el.flex_wrap()).children({
                         let (before, after) = strings.stats_more_productive.split_once("{n}").unwrap_or((strings.stats_more_productive, ""));
                         [
                             Label::new(before.trim_end()),
@@ -819,13 +892,11 @@ impl FocusView {
                     }),
                 )
                 .into_any_element(),
-            h_flex()
-                .items_stretch()
-                .gap_4()
+            card_row(fit.stacked)
                 .child(
                     card()
                         .flex_1()
-                        .h(px(CARD_HEIGHT))
+                        .map(|el| if fit.stacked { el } else { el.h(px(CARD_HEIGHT)) })
                         .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(strings.focus_overview))
                         .child(
                             v_flex()
@@ -880,24 +951,21 @@ impl FocusView {
                         }),
                 )
                 .into_any_element(),
-            h_flex()
-                .items_start()
-                .gap_4()
+            card_row(fit.stacked)
+                .when(!fit.stacked, |row| row.items_start())
                 .child(chart(0, strings.stats_completion_curve, completed_curve, true, cx))
                 .child(chart(1, strings.stats_rate_curve, rates, false, cx))
                 .into_any_element(),
-            h_flex()
-                .items_start()
-                .gap_4()
+            card_row(fit.stacked)
+                .when(!fit.stacked, |row| row.items_start())
                 .child(chart(2, strings.stats_pomo_curve, pomos, true, cx))
                 .child(chart(3, strings.stats_focus_curve, minutes, false, cx))
                 .into_any_element(),
             // As the original's, the week's habits take the left column's width.
-            h_flex()
-                .items_start()
-                .gap_4()
+            card_row(fit.stacked)
+                .when(!fit.stacked, |row| row.items_start())
                 .child(card().flex_1().child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(strings.stats_weekly_habits)).child(habit_week))
-                .child(div().flex_1())
+                .when(!fit.stacked, |row| row.child(div().flex_1()))
                 .into_any_element(),
         ]
     }
@@ -906,7 +974,7 @@ impl FocusView {
     /// The Statistics page's Task tab: the original's Daily / Weekly / Monthly report of a period:
     /// completed tasks and rate with the change from the previous period, the completion per day,
     /// how the tasks ended, and completion per list.
-    fn render_task_tab(&self, page: StatsPage, today: NaiveDate, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_task_tab(&self, page: StatsPage, today: NaiveDate, fit: Fit, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let tasks = &self.stats_data.tasks;
@@ -924,7 +992,7 @@ impl FocusView {
             Bucket::Month => strings.stats_from_last_month,
         };
         // As the original's, the Task tab's cards are as tall as the Overview's.
-        let card = || v_flex().min_w_0().min_h(px(CARD_HEIGHT)).p_4().gap_2().rounded(px(10.)).bg(theme.colors().surface_background);
+        let card = || v_flex().min_w_0().min_h(fit.card_height()).p_4().gap_2().rounded(px(10.)).bg(theme.colors().surface_background);
         let value = |v: String, label: &'static str, change: String, delta: i64| {
             v_flex()
                 .flex_1()
@@ -981,10 +1049,7 @@ impl FocusView {
             .flex_1()
             .child(Label::new(strings.stats_rate_distribution).weight(FontWeight::SEMIBOLD))
             .child(
-                h_flex()
-                    .py_2()
-                    .gap_6()
-                    .justify_center()
+                donut_row(fit.tight)
                     .child(
                         Donut::new(kind_rows.iter().map(|(color, n, _)| (*n as f32, *color))).size(px(216.)).thickness(px(14.)).center(
                             v_flex()
@@ -1083,9 +1148,7 @@ impl FocusView {
                         ),
                 )
                 .into_any_element(),
-            h_flex()
-                .items_stretch()
-                .gap_4()
+            card_row(fit.stacked)
                 .child(
                     card()
                         .flex_1()
@@ -1109,9 +1172,8 @@ impl FocusView {
                 )
                 .child(top_right)
                 .into_any_element(),
-            h_flex()
-                .items_start()
-                .gap_4()
+            card_row(fit.stacked)
+                .when(!fit.stacked, |row| row.items_start())
                 .children(lower_rate)
                 .child(
                     card()
@@ -1190,10 +1252,7 @@ impl FocusView {
                             // A task with several tags counts once in the middle.
                             let unique: usize = by_list.iter().map(|(_, n)| n).sum();
                             let completed = unique;
-                            h_flex()
-                                .py_2()
-                                .gap_6()
-                                .justify_center()
+                            donut_row(fit.tight)
                                 .child(
                                     Donut::new(slices.iter().map(|(_, n, color)| (*n as f32, *color))).size(px(216.)).thickness(px(14.)).center(
                                         v_flex()
@@ -1218,7 +1277,7 @@ impl FocusView {
                         }),
                 )
                 // Daily keeps the list card at half width, as in the original.
-                .when(period == Bucket::Day, |el| el.child(div().flex_1()))
+                .when(period == Bucket::Day && !fit.stacked, |el| el.child(div().flex_1()))
                 .into_any_element(),
         ]
     }

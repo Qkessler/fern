@@ -100,50 +100,84 @@ impl FocusView {
         running.timer.pause(now);
         if running.timer.is_stopwatch() && elapsed > STOPWATCH_DIRECT_SAVE_MS {
             let title = running.task.as_ref().map(|t| t.title.clone()).unwrap_or_else(|| i18n::t(cx).focus.to_owned());
-            self.open_stopwatch_review(title, elapsed, paused, limited, window, cx);
+            self.open_stopwatch_review(title, focus_review::Stopped { elapsed, paused, limited }, window, cx);
             return;
         }
-        let enough = elapsed >= MIN_FOCUS_MS;
-        let strings = i18n::t(cx);
-        let (title, detail, answers) = match (enough, limited) {
-            (_, true) => (
-                strings.focus_limit_title,
-                strings.focus_end_limit_detail,
-                vec![strings.save, strings.focus_discard, strings.focus_later],
-            ),
-            (true, false) => (
-                strings.focus_end_question,
-                strings.focus_end_save_detail,
-                vec![strings.save, strings.focus_discard, strings.focus_continue],
-            ),
-            (false, false) => (
-                strings.focus_end_question,
-                strings.focus_end_short_detail,
-                vec![strings.focus_end, strings.focus_continue],
-            ),
-        };
-        let chosen = window.prompt(gpui::PromptLevel::Info, title, Some(detail), &answers, cx);
+        let question = FinishQuestion { enough: elapsed >= MIN_FOCUS_MS, limited, paused };
         self.finish_prompt = true;
         cx.notify();
+        if let Some(page) = self.page.as_mut() {
+            page.question = Some(question);
+            return;
+        }
+        let strings = i18n::t(cx);
+        let (title, detail) = question.text(strings);
+        let answers = question.answers(strings);
+        let labels: Vec<&str> = answers.iter().map(|(_, label)| *label).collect();
+        let chosen = window.prompt(gpui::PromptLevel::Info, title, Some(detail), &labels, cx);
         cx.spawn(async move |this, cx| {
-            let choice = chosen.await.ok();
+            let answer = chosen.await.ok().and_then(|index| answers.get(index)).map(|(answer, _)| *answer);
             this.update(cx, |this, cx| {
-                this.finish_prompt = false;
-                match (enough, choice) {
-                    (_, Some(0)) => this.finish(cx),
-                    (true, Some(1)) => {
-                        this.running = None;
-                        this.continuation = None;
-                        this.cycle.reset();
-                        if limited { this.message = None; }
-                    }
-                    _ => {
-                        if !paused && let Some(running) = this.running.as_mut() { running.timer.resume(now_ms()); }
-                    }
-                }
-                cx.notify();
+                this.answer_finish(question, answer.unwrap_or(FinishAnswer::Continue), cx);
             }).ok();
         }).detach();
+    }
+
+    pub(super) fn answer_finish(&mut self, question: FinishQuestion, answer: FinishAnswer, cx: &mut Context<Self>) {
+        self.finish_prompt = false;
+        match answer {
+            FinishAnswer::End => self.finish(cx),
+            FinishAnswer::Discard => {
+                self.running = None;
+                self.continuation = None;
+                self.cycle.reset();
+                if question.limited { self.message = None; }
+            }
+            FinishAnswer::Continue => {
+                if !question.paused && let Some(running) = self.running.as_mut() { running.timer.resume(now_ms()); }
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FinishAnswer {
+    /// Ends the session, which records it if it was long enough.
+    End,
+    Discard,
+    Continue,
+}
+
+/// What ending a session asks first, while its timer waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FinishQuestion {
+    enough: bool,
+    limited: bool,
+    /// Whether the timer was already paused before the question.
+    paused: bool,
+}
+
+impl FinishQuestion {
+    pub(super) fn text(self, strings: &Strings) -> (&'static str, &'static str) {
+        match (self.enough, self.limited) {
+            (_, true) => (strings.focus_limit_title, strings.focus_end_limit_detail),
+            (true, false) => (strings.focus_end_question, strings.focus_end_save_detail),
+            (false, false) => (strings.focus_end_question, strings.focus_end_short_detail),
+        }
+    }
+
+    pub(super) fn answers(self, strings: &Strings) -> Vec<(FinishAnswer, &'static str)> {
+        let go_on = if self.limited { strings.focus_later } else { strings.focus_continue };
+        if self.enough || self.limited {
+            vec![
+                (FinishAnswer::End, strings.save),
+                (FinishAnswer::Discard, strings.focus_discard),
+                (FinishAnswer::Continue, go_on),
+            ]
+        } else {
+            vec![(FinishAnswer::End, strings.focus_end), (FinishAnswer::Continue, go_on)]
+        }
     }
 }
 

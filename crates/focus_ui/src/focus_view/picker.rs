@@ -122,7 +122,10 @@ impl FocusView {
             cx.notify();
         })
         .detach();
-        window.focus(&search.focus_handle(cx), cx);
+        // The keyboard would cover what a finger most likely picks.
+        if !crate::touch::active(cx) {
+            window.focus(&search.focus_handle(cx), cx);
+        }
         self.ensure_stats_data();
         let cache = self.load_picker_cache(Local::now().date_naive());
         self.picker = Some(Picker {
@@ -156,7 +159,7 @@ impl FocusView {
 
     /// The picker's list: today's tasks and due habits, the active timers, or the active habits,
     /// narrowed by the search. Reads exclusively from `picker.cache` (zero SQLite queries).
-    fn render_picker(&self, picker: &Picker, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_picker(&self, picker: &Picker, cx: &mut Context<Self>) -> AnyElement {
         use fern_core::focus::matches_search;
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
@@ -257,7 +260,8 @@ impl FocusView {
             div()
                 .id(("focus-picker-tab", i))
                 .px_3()
-                .h(px(24.))
+                .test_id(move || format!("focus-picker-tab-{i}"))
+                .h(ui::adaptive::touch_size(px(24.), cx))
                 .flex()
                 .items_center()
                 .rounded(px(12.))
@@ -285,7 +289,7 @@ impl FocusView {
             .child(tabs)
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(ui::adaptive::touch_size(px(30.), cx))
                     .px_2()
                     .gap_2()
                     .rounded(px(6.))
@@ -302,7 +306,10 @@ impl FocusView {
                             .map(|ix| match &rows[ix] {
                                 PickerRow::ViewsBar(view_name) => h_flex()
                                     .id("focus-picker-views")
-                                    .h(px(30.))
+                                    .test_id(|| "focus-picker-views".to_owned())
+                                    .relative()
+                                    .child(ui::TouchHighlight::new("press"))
+                                    .h(ui::adaptive::touch_size(px(30.), cx))
                                     .gap_1()
                                     .px_2()
                                     .cursor_pointer()
@@ -347,7 +354,7 @@ impl FocusView {
                                         .into_any_element()
                                 }
                                 PickerRow::SectionHeading(label) => div()
-                                    .h(px(30.))
+                                    .h(ui::adaptive::touch_size(px(30.), cx))
                                     .px_2()
                                     .flex()
                                     .items_center()
@@ -356,7 +363,8 @@ impl FocusView {
                                 PickerRow::Target { id, title, next } => {
                                     let on = picked.as_deref() == Some(next.title());
                                     let next = next.clone();
-                                    ListItem::new(id.clone())
+                                    let test_id = id.to_string();
+                                    div().w_full().test_id(move || test_id).child(ListItem::new(id.clone())
                                         .height(px(30.))
                                         .toggle_state(on)
                                         .start_slot(
@@ -365,7 +373,7 @@ impl FocusView {
                                                 .color(if on { Color::Accent } else { Color::Muted }),
                                         )
                                         .child(Label::new(title.clone()).size(LabelSize::Small).truncate())
-                                        .on_click(cx.listener(move |this, _, _, cx| this.pick(next.clone(), cx)))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.pick(next.clone(), cx))))
                                         .into_any_element()
                                 }
                             })
@@ -379,23 +387,64 @@ impl FocusView {
             .into_any_element()
     }
 
-    /// The original's full focus page: the arrow back, Pomo / Stopwatch and "…" on top, "Focus >"
-    /// over a big ring with the time and Start (or Pause / Continue and End), and on the right
-    /// the day's hours with its sessions and a red line at the time now.
-    pub(super) fn render_page(&self, clock: String, label: SharedString, running: bool, paused: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        // The original's measures: an hour is 213 px, the ring 350 px, the panel 490 px wide.
-        const HOUR: f32 = 213.;
-        let space = f32::from(window.viewport_size().height);
-        let diameter = (space * 0.48).clamp(210., 350.).min((f32::from(window.viewport_size().width) - 610.).max(200.));
-        let margin = ((space - diameter - 200.) * 0.28).clamp(16., 100.);
+    /// The picked task, timer or habit names the session until it starts.
+    fn session_label(&self, label: SharedString, running: bool) -> SharedString {
+        match (&self.next, running) {
+            (Some(next), false) => next.title().to_owned().into(),
+            _ => label,
+        }
+    }
+
+    /// What the session is for, which opens the picker until it runs.
+    pub(super) fn render_target(&self, label: SharedString, running: bool, picker: Option<PopoverAttachment>, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let label = self.session_label(label, running);
+        div()
+            .relative()
+            .max_w_full().px_4()
+            .child(
+                h_flex()
+                    .id("focus-page-pick")
+                    .test_id(|| "focus-page-pick".to_owned())
+                    .when(!running, |el| el.min_h(ui::adaptive::touch_size(px(0.), cx)).relative().child(ui::TouchHighlight::new("press")))
+                    .gap_0p5()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .when(!running, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(theme.colors().ghost_element_hover))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_picker(false, window, cx)))
+                    })
+                    .child(div().min_w_0().flex_shrink(1.).child(Label::new(label).size(LabelSize::Small).color(Color::Muted).truncate()))
+                    .when(!running, |el| el.child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(Color::Muted))),
+            )
+            .children(picker)
+    }
+
+    pub(super) fn render_dial(&self, diameter: f32, clock: String) -> Div {
+        div()
+            .size(px(diameter))
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.dial.clone())
+            .child(dial::Clock { size: (diameter * 0.67 / (clock.len() as f32 * 0.63)).min(56.), text: clock })
+    }
+
+    /// Start, or Pause and End.
+    pub(super) fn render_session_buttons(&self, running: bool, paused: bool, cx: &mut Context<Self>) -> Div {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
-        let now = Local::now();
-        let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
         let pill = |id: &'static str, text: &'static str, primary: bool| {
             div()
                 .id(id)
+                .test_id(move || id.to_owned())
+                .active(|el| el.opacity(0.85))
                 .w(px(167.))
+                .flex_shrink(1.)
                 .h(px(47.))
                 .flex()
                 .items_center()
@@ -409,31 +458,45 @@ impl FocusView {
                 }))
                 .child(Label::new(text).when(primary, |label| label.color(Color::OnAccent)))
         };
-        // The picked task, timer or habit names the session until it starts.
-        let label: SharedString = match (&self.next, running) {
-            (Some(next), false) => next.title().to_owned().into(),
-            _ => label,
-        };
+        let row = div().flex().items_center();
+        if running {
+            row
+                .gap_3()
+                .child(pill("focus-page-pause", if paused { strings.focus_continue } else { strings.focus_pause }, true).on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))))
+                .child(pill("focus-page-end", strings.focus_end, false).on_click(cx.listener(|this, _, window, cx| this.request_finish(window, cx))))
+        } else {
+            row.child(pill("focus-page-start", strings.focus_start, true).on_click(cx.listener(|this, _, _, cx| this.start_next(cx))))
+        }
+    }
+
+    /// The original's full focus page: the arrow back, Pomo / Stopwatch and "…" on top, "Focus >"
+    /// over a big ring with the time and Start (or Pause / Continue and End), and on the right
+    /// the day's hours with its sessions and a red line at the time now.
+    pub(super) fn render_page(&self, clock: String, label: SharedString, running: bool, paused: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // The original's measures: an hour is 213 px, the ring 350 px, the panel 490 px wide.
+        const HOUR: f32 = 213.;
+        let space = f32::from(window.viewport_size().height);
+        let roomy = WidthClass::of(window) == WidthClass::Expanded;
+        let beside_ring = if roomy { 610. } else { 120. };
+        let diameter =
+            (space * 0.48).clamp(210., 350.).min((f32::from(window.viewport_size().width) - beside_ring).max(200.));
+        let margin = ((space - diameter - 200.) * 0.28).clamp(16., 100.);
+        let strings = i18n::t(cx);
+        let theme = cx.theme().clone();
+        let now = Local::now();
+        let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
         let picker = self.picker.as_ref().map(|p| (p.at_eye, self.render_picker(p, cx)));
         let (picker_here, picker_eye) = match picker {
             Some((false, el)) => (Some(PopoverAttachment::new(Placement::BelowCenter, el)), None),
             Some((true, el)) => (None, Some(PopoverAttachment::new(Placement::BelowRight, el))),
             None => (None, None),
         };
-        let buttons = if running {
-            h_flex()
-                .gap_3()
-                .child(pill("focus-page-pause", if paused { strings.focus_continue } else { strings.focus_pause }, true).on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))))
-                .child(pill("focus-page-end", strings.focus_end, false).on_click(cx.listener(|this, _, window, cx| this.request_finish(window, cx))))
-        } else {
-            h_flex().child(pill("focus-page-start", strings.focus_start, true).on_click(cx.listener(|this, _, _, cx| this.start_next(cx))))
-        };
+        let buttons = self.render_session_buttons(running, paused, cx);
         let left = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .border_r_1()
-            .border_color(theme.colors().border)
+            .when(roomy, |el| el.border_r_1().border_color(theme.colors().border))
             .child(
                 h_flex()
                     .mt(crate::title_bar::header_inset(window, cx))
@@ -451,23 +514,9 @@ impl FocusView {
                     .when(!running, |el| el.child(self.render_mode_switch(LabelSize::Small, cx)))
                     .child(
                         h_flex().flex_1().justify_end().gap_1()
-                        .child(self.render_white_noise_button("focus-page-white-noise", cx))
-                        .child(self.mini_toggle("focus-page-mini", cx))
-                        .child(
-                            div()
-                                .relative()
-                                .child(
-                                    IconButton::new("focus-page-more", IconName::Ellipsis)
-                                        .tooltip(Tooltip::text(strings.more))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.set_record_menu(Some(RecordMenu::HeaderMore), cx)
-                                        })),
-                                )
-                                .when_some(
-                                    self.record_menu.filter(|m| matches!(m, RecordMenu::HeaderMore | RecordMenu::Settings)),
-                                    |el, menu| el.child(PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(menu, cx))),
-                                ),
-                        ),
+                        .child(self.render_white_noise_button("focus-page-white-noise", false, cx))
+                        .children(self.mini_toggle("focus-page-mini", cx))
+                        .child(self.render_more_button("focus-page-more", cx)),
                     ),
             )
             .child(
@@ -476,37 +525,10 @@ impl FocusView {
                     .items_center()
                     .justify_center()
                     .child(
-                        div()
-                            .relative()
-                            .max_w_full().px_4().mb(px(margin))
-                            .child(
-                                h_flex()
-                                    .id("focus-page-pick")
-                                    .gap_0p5()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .when(!running, |el| {
-                                        el.cursor_pointer()
-                                            .hover(|s| s.bg(theme.colors().ghost_element_hover))
-                                            .on_click(cx.listener(|this, _, window, cx| this.open_picker(false, window, cx)))
-                                    })
-                                    .child(div().min_w_0().flex_shrink(1.).child(Label::new(label).size(LabelSize::Small).color(Color::Muted).truncate()))
-                                    .when(!running, |el| el.child(Icon::new(IconName::ChevronRight).size(IconSize::XSmall).color(Color::Muted))),
-                            )
-                            .children(picker_here),
+                        self.render_target(label, running, picker_here, cx).mb(px(margin)),
                     )
                     .child(
-                        div()
-                            .size(px(diameter))
-                            .relative()
-                            .flex_none()
-                            .mb(px(margin))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(self.dial.clone())
-                            .child(dial::Clock { size: (diameter * 0.67 / (clock.len() as f32 * 0.63)).min(56.), text: clock }),
+                        self.render_dial(diameter, clock).mb(px(margin)),
                     )
                     .child(buttons),
             );
@@ -587,7 +609,8 @@ impl FocusView {
             .bg(theme.colors().background)
             .text_color(theme.colors().text)
             .child(left)
-            .child(right)
+            .when(roomy, |el| el.child(right))
+            .children(self.render_finish(window, cx))
             .into_any_element()
     }
 }

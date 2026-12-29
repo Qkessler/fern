@@ -11,7 +11,7 @@ use chrono::{Datelike, Local, NaiveDate};
 use fern_core::stats::Bucket;
 use fern_core::{FocusSession, Id, Store, Task, View, focus_stats};
 use gpui::{Entity, Focusable as _, FontWeight, ScrollHandle, Task as GpuiTask};
-use ui::{Modal, Placement, PopoverAttachment, popover};
+use ui::{Placement, PopoverAttachment, WidthClass, popover};
 use ui::prelude::*;
 
 use crate::focus_timer::{BreakKind, DEFAULT_LONG_BREAK_EVERY, FocusCycle, FocusTimer, MIN_FOCUS_MS};
@@ -22,9 +22,11 @@ use crate::text_input::{Mode, TextInput};
 mod focus_controls;
 #[path = "focus_review.rs"]
 mod focus_review;
+mod compact;
 pub(crate) mod dial;
 mod in_page;
 mod modals;
+mod panel;
 mod picker;
 mod stats;
 mod stats_charts;
@@ -217,6 +219,7 @@ pub struct FocusView {
     running: Option<Running>,
     /// Set for a view in a browser's page.
     page: Option<in_page::Page>,
+    pane: compact::Pane,
     dial: Entity<dial::Dial>,
     last_finish: Option<ui::motion::Instant>,
     finish_prompt: bool,
@@ -325,6 +328,7 @@ impl FocusView {
             stats_data_dirty: true,
             running: None,
             page: None,
+            pane: compact::Pane::Timer,
             dial: cx.new(|_| dial::Dial::default()),
             last_finish: None,
             finish_prompt: false,
@@ -612,6 +616,9 @@ impl FocusView {
         {
             cx.notify();
             true
+        } else if self.finish_prompt && self.in_page() {
+            self.dismiss_finish(cx);
+            true
         } else if self.finish_prompt {
             // Keep the unsaved session prompt open so Escape does not discard focus work.
             true
@@ -754,6 +761,7 @@ impl FocusView {
 
     fn render_overview(&self, strings: &Strings, window: &mut Window, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
+        let tight = WidthClass::of(window) != WidthClass::Expanded;
         let today = Local::now().date_naive();
         let stats = if self.session_summary.day == today {
             self.session_summary.stats
@@ -771,7 +779,8 @@ impl FocusView {
                 .gap_0p5()
                 .rounded(px(8.))
                 .bg(theme.colors().surface_background)
-                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+                .min_w_0()
+                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted).when(tight, |label| label.truncate()))
                 .child(h_flex().items_end().gap(px(6.)).children(parts.into_iter().map(|(number, unit)| {
                     h_flex()
                         .items_end()
@@ -881,27 +890,26 @@ impl FocusView {
                                 el.child(PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(RecordMenu::Add, cx)))
                             }),
                     )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                div()
-                                    .when(cfg!(test), |el| el.debug_selector(|| "focus-record-more".to_owned()))
-                                    .child(
-                                        IconButton::new("record-more", IconName::Ellipsis)
-                                            .tooltip(Tooltip::text(strings.more))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.set_record_menu(Some(RecordMenu::More), cx)
-                                            })),
-                                    ),
-                            )
-                            .when_some(self.record_menu.filter(|m| *m == RecordMenu::More), |el, menu| {
-                                el.child(PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(menu, cx)))
-                            }),
-                    )
+                    .child(self.render_record_more(cx))
     }
 
-    fn render_record(&self, strings: &Strings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_record_more(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = self.record_menu == Some(RecordMenu::More);
+        div()
+            .relative()
+            .child(
+                div().test_id(|| "focus-record-more".to_owned()).child(
+                    IconButton::new("record-more", IconName::Ellipsis)
+                        .tooltip(Tooltip::text(i18n::t(cx).more))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_record_menu(Some(RecordMenu::More), cx))),
+                ),
+            )
+            .when(open, |el| {
+                el.child(PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(RecordMenu::More, cx)))
+            })
+    }
+
+    fn render_record(&self, strings: &Strings, removable: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let today = Local::now().date_naive();
         let mut out = Vec::new();
@@ -925,6 +933,9 @@ impl FocusView {
                     .items_start()
                     .gap_2()
                     .py_1()
+                    .relative()
+                    .test_id(move || format!("focus-record-{session_id}"))
+                    .child(ui::TouchHighlight::new("press"))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| this.open_record(session_id, window, cx)))
                     // As in the original: the session's kind (Pomodoro or stopwatch) in a circle,
@@ -971,7 +982,7 @@ impl FocusView {
                             }),
                     )
                     .child(Label::new(format_minutes(session.minutes(), strings)).size(LabelSize::XSmall).color(Color::Muted))
-                    .child(
+                    .when(removable, |row| row.child(
                         div().opacity(if crate::touch::active(cx) { 1. } else { 0. }).group_hover(group, |s| s.opacity(1.)).child(
                             IconButton::new(SharedString::from(format!("delete-record-{session_id}")), IconName::X)
                                 .size(px(20.))
@@ -984,7 +995,7 @@ impl FocusView {
                                     this.request_delete_record(session_id, window, cx);
                                 })),
                         ),
-                    )
+                    ))
                     .into_any_element(),
             );
         }
@@ -999,7 +1010,11 @@ pub struct StatsClosed;
 impl gpui::EventEmitter<StatsClosed> for FocusView {}
 
 impl FocusView {
-    fn mini_toggle(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+    /// None in a page, which can't open a window of its own.
+    fn mini_toggle(&self, id: &'static str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.in_page() {
+            return None;
+        }
         let strings = i18n::t(cx);
         let open = crate::focus_mini::current(cx).is_some();
         let label = if open {
@@ -1007,7 +1022,7 @@ impl FocusView {
         } else {
             strings.focus_mini_window.to_owned()
         };
-        div()
+        Some(div()
             .debug_selector(move || id.to_owned())
             .flex_none()
             .child(
@@ -1021,7 +1036,7 @@ impl FocusView {
                         let focus = cx.entity();
                         cx.defer(move |cx| crate::focus_mini::toggle(focus, cx));
                     })),
-            )
+            ))
     }
 
     /// Pomo or Stopwatch, chosen while no timer runs.
@@ -1029,7 +1044,7 @@ impl FocusView {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let stopwatch = self.stopwatch_mode();
-        let height = if size == LabelSize::XSmall { 24. } else { 30. };
+        let height = f32::from(ui::adaptive::touch_size(px(if size == LabelSize::XSmall { 24. } else { 30. }), cx));
         let selection = ui::motion::Indicator::default();
         h_flex()
             .relative()
@@ -1041,6 +1056,7 @@ impl FocusView {
                 let selected = (i == 1) == stopwatch;
                 div()
                     .id(SharedString::from(format!("focus-mode-{i}")))
+                    .test_id(move || format!("focus-mode-{i}"))
                     .px_3()
                     .h(px(height))
                     .flex()
@@ -1052,6 +1068,243 @@ impl FocusView {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_stopwatch_mode(i == 1, cx)))
             }))
             .into_any_element()
+    }
+
+    /// The timers in use or the archived ones.
+    fn render_archive_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let strings = i18n::t(cx);
+        let theme = cx.theme().clone();
+        h_flex()
+            .p(px(2.))
+            .rounded(px(18.))
+            .bg(theme.colors().element_hover)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children([(false, strings.habit_active), (true, strings.habit_archived)].map(|(archived, label)| {
+                let on = self.archived_tab == archived;
+                div()
+                    .id(SharedString::from(format!("timers-tab-{archived}")))
+                    .test_id(move || format!("timers-tab-{archived}"))
+                    .px_5()
+                    .h(ui::adaptive::touch_size(px(32.), cx))
+                    .flex()
+                    .items_center()
+                    .rounded(px(16.))
+                    .cursor_pointer()
+                    .when(on, |el| el.bg(theme.colors().element_selected))
+                    .when(!on, |el| el.hover(|s| s.bg(theme.colors().ghost_element_hover)))
+                    .child(Label::new(label).color(if on { Color::Default } else { Color::Muted }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.archived_tab = archived;
+                        this.reload(cx);
+                    }))
+            }))
+    }
+
+    /// "…" with Statistics and the Focus settings.
+    fn render_more_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let menu = self.record_menu.filter(|menu| matches!(menu, RecordMenu::HeaderMore | RecordMenu::Settings));
+        div()
+            .relative()
+            .test_id(move || id.to_owned())
+            .child(
+                IconButton::new(id, IconName::Ellipsis)
+                    .tooltip(Tooltip::text(i18n::t(cx).more))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_record_menu(Some(RecordMenu::HeaderMore), cx))),
+            )
+            .children(menu.map(|menu| PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(menu, cx))))
+    }
+
+    /// The timers, then today's tasks. `clearance` keeps the last one clear of what floats over it.
+    fn render_timer_list(&self, clearance: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let strings = i18n::t(cx);
+        let rows: Vec<AnyElement> = self
+            .tasks
+            .iter()
+            .map(|task| {
+                let target = (task.id, task.title.clone());
+                let (task_sessions, task_minutes) = self
+                    .session_summary
+                    .sessions_by_task
+                    .get(&task.id)
+                    .copied()
+                    .unwrap_or((0, 0));
+                let today_minutes = self
+                    .session_summary
+                    .today_minutes_by_task
+                    .get(&task.id)
+                    .copied()
+                    .unwrap_or(0);
+                let row = ListItem::new(SharedString::from(format!("focus-task-{}", task.id)))
+                    .height(px(40.))
+                    .start_slot(Icon::new(IconName::CircleDot).color(Color::Accent))
+                    .child(Label::new(task.title.clone()).truncate())
+                    .end_slot(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                // With an Estimation, the progress towards it over all sessions.
+                                Label::new(match task.estimate {
+                                    Some(fern_core::Estimate::Pomos(n)) => {
+                                        format!("{task_sessions}/{n} {}", strings.pomo_unit)
+                                    }
+                                    Some(fern_core::Estimate::Minutes(n)) => {
+                                        format!("{}/{}", format_minutes(task_minutes, strings), format_minutes(n as i64, strings))
+                                    }
+                                    None => format_minutes(today_minutes, strings),
+                                })
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            )
+                            .child(Icon::new(IconName::Play).size(IconSize::Small).color(Color::Accent)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_from_list(window, cx, |this, cx| this.start(Some(target.clone()), cx));
+                    }));
+                let id = task.id;
+                div().test_id(move || format!("focus-task-{id}")).child(row).into_any_element()
+            })
+            .collect();
+
+        // A timer's minutes today: the sessions named after it.
+        let timer_rows: Vec<AnyElement> = self
+            .timers
+            .iter()
+            .map(|timer| {
+                let minutes = self
+                    .session_summary
+                    .today_minutes_by_timer
+                    .get(&timer.name)
+                    .copied()
+                    .unwrap_or(0);
+                self.render_timer(timer, minutes, cx)
+            })
+            .collect();
+        v_scroll(
+            "focus-tasks-scroll",
+            v_flex()
+                .id("focus-tasks")
+                .px_3()
+                .pb(clearance)
+                .children(timer_rows)
+                .when(!self.archived_tab && rows.is_empty() && self.timers.is_empty(), |el| {
+                    el.child(
+                        div().w_full().py_6().child(
+                            EmptyState::new(IconName::CircleDot, strings.focus_no_tasks).action(
+                                "focus-empty-add-timer",
+                                strings.add_timer,
+                                cx.listener(|this, _, window, cx| this.open_timer(None, window, cx)),
+                            ),
+                        ),
+                    )
+                })
+                .when(self.archived_tab && self.timers.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .py_6()
+                            .child(EmptyState::new(IconName::Archive, strings.nothing_found)),
+                    )
+                })
+                .when(!self.archived_tab && !self.timers.is_empty() && !rows.is_empty(), |el| el.child(div().my_1().child(Divider::horizontal())))
+                .when(!self.archived_tab, |el| el.children(rows)),
+        )
+        .flex_1()
+        .min_h_0()
+    }
+
+    fn render_dialogs(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let confirming = self.confirm_delete_record.is_some() || self.confirm_batch_delete;
+        // A sheet lies over everything else, so what it asks takes its place.
+        let covered = confirming && WidthClass::of(window) == WidthClass::Compact;
+        let mut dialogs = Vec::new();
+        if !covered {
+            dialogs.extend(self.render_record_dialog(window, cx));
+            dialogs.extend(self.render_modal(window, cx));
+        }
+        if self.confirm_batch_delete {
+            dialogs.push(self.render_confirm_batch_delete(cx));
+        }
+        if self.confirm_delete_all {
+            dialogs.push(self.render_confirm_delete_all(cx));
+        }
+        if let Some((id, name)) = self.confirm_delete_timer.clone() {
+            dialogs.push(self.render_confirm_delete_timer(id, name, cx));
+        }
+        if let Some((id, description)) = self.confirm_delete_record.clone() {
+            dialogs.push(self.render_confirm_delete_record(id, description, cx));
+        }
+        dialogs.extend(self.render_finish(window, cx));
+        dialogs
+    }
+
+    fn render_confirm_batch_delete(&self, cx: &mut Context<Self>) -> AnyElement {
+        let strings = i18n::t(cx);
+        ConfirmDialog::new(
+            "focus-batch-delete",
+            strings.focus_batch_delete_title,
+            strings.cancel,
+            strings.delete,
+        )
+            .width(px(360.))
+            .description(strings.focus_batch_delete_message)
+            .destructive(true)
+            .on_cancel(cx.listener(|this, _, _, cx| {
+                this.confirm_batch_delete = false;
+                cx.notify();
+            }))
+            .on_confirm(cx.listener(|this, _, _, cx| {
+                this.confirm_batch_delete = false;
+                let ids: Vec<Id> = this.batch.drain().collect();
+                if let Err(err) = this.store.delete_focus_sessions(&ids) {
+                    desktop_common::logging::log_error("focus_ui", format!("failed to delete the records: {err:#}"));
+                }
+                this.set_record_menu(None, cx);
+                this.reload(cx);
+                desktop_common::data_version::data_changed_scoped(
+                cx.entity_id(),
+                desktop_common::data_version::DataScope::FOCUS,
+                cx,
+            );
+            }))
+        .into_any_element()
+    }
+
+    fn render_confirm_delete_timer(&self, id: Id, name: String, cx: &mut Context<Self>) -> AnyElement {
+        let strings = i18n::t(cx);
+        div()
+            .absolute()
+            .inset_0()
+            .when(cfg!(test), |el| {
+                el.debug_selector(|| "focus-timer-delete-modal".to_owned())
+            })
+            .child(
+                ConfirmDialog::new(
+                    "focus-timer-delete",
+                    strings.confirm_delete_timer,
+                    strings.cancel,
+                    strings.delete,
+                )
+                    .width(px(340.))
+                    .description(name)
+                    .destructive(true)
+                    .on_cancel(cx.listener(|this, _, _, cx| {
+                        this.confirm_delete_timer = None;
+                        cx.notify();
+                    }))
+                    .on_confirm(cx.listener(move |this, _, _, cx| {
+                        this.confirm_delete_timer = None;
+                        if let Err(err) = this.store.delete_focus_timer(id) {
+                            desktop_common::logging::log_error("focus_ui", format!("failed to delete the timer: {err:#}"));
+                        }
+                        this.reload(cx);
+                        desktop_common::data_version::data_changed_scoped(
+                cx.entity_id(),
+                desktop_common::data_version::DataScope::FOCUS,
+                cx,
+            );
+                    })),
+            )
+        .into_any_element()
     }
 
     pub(super) fn render_confirm_delete_all(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1123,75 +1376,18 @@ impl Render for FocusView {
 
         let (clock, label, running, paused) = self.clock_state(now, strings);
 
-        if self.expanded {
-            self.update_dial(cx);
-            return self.render_page(clock, label, running, paused, window, cx);
-        }
-
         // Refresh precomputed session summaries only if the calendar day rolled over.
         let today = Local::now().date_naive();
         if self.session_summary.day != today {
             self.session_summary = SessionSummaryCache::build(&self.sessions, today);
         }
-        let rows: Vec<AnyElement> = self
-            .tasks
-            .iter()
-            .map(|task| {
-                let target = (task.id, task.title.clone());
-                let (task_sessions, task_minutes) = self
-                    .session_summary
-                    .sessions_by_task
-                    .get(&task.id)
-                    .copied()
-                    .unwrap_or((0, 0));
-                let today_minutes = self
-                    .session_summary
-                    .today_minutes_by_task
-                    .get(&task.id)
-                    .copied()
-                    .unwrap_or(0);
-                ListItem::new(SharedString::from(format!("focus-task-{}", task.id)))
-                    .height(px(40.))
-                    .start_slot(Icon::new(IconName::CircleDot).color(Color::Accent))
-                    .child(Label::new(task.title.clone()).truncate())
-                    .end_slot(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                // With an Estimation, the progress towards it over all sessions.
-                                Label::new(match task.estimate {
-                                    Some(fern_core::Estimate::Pomos(n)) => {
-                                        format!("{task_sessions}/{n} {}", strings.pomo_unit)
-                                    }
-                                    Some(fern_core::Estimate::Minutes(n)) => {
-                                        format!("{}/{}", format_minutes(task_minutes, strings), format_minutes(n as i64, strings))
-                                    }
-                                    None => format_minutes(today_minutes, strings),
-                                })
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            )
-                            .child(Icon::new(IconName::Play).size(IconSize::Small).color(Color::Accent)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.start(Some(target.clone()), cx)))
-                    .into_any_element()
-            })
-            .collect();
-
-        // A timer's minutes today: the sessions named after it.
-        let timer_rows: Vec<AnyElement> = self
-            .timers
-            .iter()
-            .map(|timer| {
-                let minutes = self
-                    .session_summary
-                    .today_minutes_by_timer
-                    .get(&timer.name)
-                    .copied()
-                    .unwrap_or(0);
-                self.render_timer(timer, minutes, cx)
-            })
-            .collect();
+        if WidthClass::of(window) == WidthClass::Compact {
+            return self.render_compact(clock, label, running, paused, window, cx);
+        }
+        if self.expanded {
+            self.update_dial(cx);
+            return self.render_page(clock, label, running, paused, window, cx);
+        }
         let left = v_flex()
             .flex_1()
             .min_w_0()
@@ -1216,85 +1412,15 @@ impl Render for FocusView {
                             .child(Label::new(strings.pomodoro).size(LabelSize::Large).weight(FontWeight::SEMIBOLD)),
                     ))
                     // The original's Active and Archived tabs, centered over the timers.
-                    .child(div().absolute().left_0().right_0().top_0().h_full().flex().items_center().justify_center().child(
-                        h_flex()
-                            .p(px(2.))
-                            .rounded(px(18.))
-                            .bg(theme.colors().element_hover)
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .children(
-                        [(false, strings.habit_active), (true, strings.habit_archived)].map(|(archived, label)| {
-                            let on = self.archived_tab == archived;
-                            div()
-                                .id(SharedString::from(format!("timers-tab-{archived}")))
-                                .px_5()
-                                .h(px(32.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(16.))
-                                .cursor_pointer()
-                                .when(on, |el| el.bg(theme.colors().element_selected))
-                                .when(!on, |el| el.hover(|s| s.bg(theme.colors().ghost_element_hover)))
-                                .child(Label::new(label).color(if on { Color::Default } else { Color::Muted }))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.archived_tab = archived;
-                                    this.reload(cx);
-                                }))
-                        }),
-                    )))
+                    .child(div().absolute().left_0().right_0().top_0().h_full().flex().items_center().justify_center().child(self.render_archive_tabs(cx)))
                     .child(
                         IconButton::new("timer-add", IconName::Plus)
                             .tooltip(Tooltip::text(strings.add_timer))
                             .on_click(cx.listener(|this, _, window, cx| this.open_timer(None, window, cx))),
                     )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                IconButton::new("pomo-more", IconName::Ellipsis)
-                                    .tooltip(Tooltip::text(strings.more))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_record_menu(Some(RecordMenu::HeaderMore), cx)
-                                    })),
-                            )
-                            .when_some(
-                                self.record_menu.filter(|m| matches!(m, RecordMenu::HeaderMore | RecordMenu::Settings)),
-                                |el, menu| el.child(PopoverAttachment::new(Placement::BelowRight, self.render_record_menu(menu, cx))),
-                            ),
-                    ),
+                    .child(self.render_more_button("pomo-more", cx)),
             )
-            .child(
-                v_scroll(
-                    "focus-tasks-scroll",
-                    v_flex()
-                        .id("focus-tasks")
-                        .px_3()
-                        .children(timer_rows)
-                        .when(!self.archived_tab && rows.is_empty() && self.timers.is_empty(), |el| {
-                            el.child(
-                                div().w_full().py_6().child(
-                                    EmptyState::new(IconName::CircleDot, strings.focus_no_tasks).action(
-                                        "focus-empty-add-timer",
-                                        strings.add_timer,
-                                        cx.listener(|this, _, window, cx| this.open_timer(None, window, cx)),
-                                    ),
-                                ),
-                            )
-                        })
-                        .when(self.archived_tab && self.timers.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .w_full()
-                                    .py_6()
-                                    .child(EmptyState::new(IconName::Archive, strings.nothing_found)),
-                            )
-                        })
-                        .when(!self.archived_tab && !self.timers.is_empty() && !rows.is_empty(), |el| el.child(div().my_1().child(Divider::horizontal())))
-                        .when(!self.archived_tab, |el| el.children(rows)),
-                )
-                .flex_1()
-                .min_h_0(),
-            )
+            .child(self.render_timer_list(px(0.), cx))
             .when(running, |el| {
                 el.child(
                     v_flex()
@@ -1337,19 +1463,21 @@ impl Render for FocusView {
                     .when(!running, |el| el.child(self.render_mode_switch(LabelSize::XSmall, cx)))
                     .child(
                         h_flex().gap_1().flex_none()
-                            .child(self.render_white_noise_button("focus-white-noise-btn", cx))
-                            .child(self.mini_toggle("focus-bar-mini", cx)),
+                            .child(self.render_white_noise_button("focus-white-noise-btn", false, cx))
+                            .children(self.mini_toggle("focus-bar-mini", cx)),
                     )
                     .when(running, |el| {
                         el.child(
-                            IconButton::new("focus-stop", IconName::Square)
-                                .tooltip(Tooltip::text(strings.focus_end))
-                                .on_click(cx.listener(|this, _, window, cx| this.request_finish(window, cx))),
+                            div().flex_none().test_id(|| "focus-stop".to_owned()).child(
+                                IconButton::new("focus-stop", IconName::Square)
+                                    .tooltip(Tooltip::text(strings.focus_end))
+                                    .on_click(cx.listener(|this, _, window, cx| this.request_finish(window, cx))),
+                            ),
                         )
                     })
                     // The original's round button, tinted with the accent.
                     .child(
-                        div().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(theme.colors().accent.opacity(0.18)).child(
+                        div().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(theme.colors().accent.opacity(0.18)).test_id(|| "focus-play".to_owned()).child(
                             IconButton::new("focus-play", IconName::Play).playback(running && !paused)
                                 .icon_color(Color::Accent)
                                 .tooltip(Tooltip::text(if running && !paused {
@@ -1366,7 +1494,7 @@ impl Render for FocusView {
                     ),
             );
 
-        let record = self.render_record(strings, cx);
+        let record = self.render_record(strings, true, cx);
         // As in the original, the overview and records take 40% of the width.
         let right = v_flex()
             .w(gpui::relative(0.4))
@@ -1413,82 +1541,7 @@ impl Render for FocusView {
             .text_color(theme.colors().text)
             .child(left)
             .child(right)
-            .children(self.render_record_dialog(cx))
-            .children(self.render_modal(cx))
-            .when(self.confirm_batch_delete, |el| {
-                let strings = i18n::t(cx);
-                el.child(
-                    ConfirmDialog::new(
-                        "focus-batch-delete",
-                        strings.focus_batch_delete_title,
-                        strings.cancel,
-                        strings.delete,
-                    )
-                        .width(px(360.))
-                        .description(strings.focus_batch_delete_message)
-                        .destructive(true)
-                        .on_cancel(cx.listener(|this, _, _, cx| {
-                            this.confirm_batch_delete = false;
-                            cx.notify();
-                        }))
-                        .on_confirm(cx.listener(|this, _, _, cx| {
-                            this.confirm_batch_delete = false;
-                            let ids: Vec<Id> = this.batch.drain().collect();
-                            if let Err(err) = this.store.delete_focus_sessions(&ids) {
-                                desktop_common::logging::log_error("focus_ui", format!("failed to delete the records: {err:#}"));
-                            }
-                            this.set_record_menu(None, cx);
-                            this.reload(cx);
-                            desktop_common::data_version::data_changed_scoped(
-                            cx.entity_id(),
-                            desktop_common::data_version::DataScope::FOCUS,
-                            cx,
-                        );
-                        })),
-                )
-            })
-            .when(self.confirm_delete_all, |el| el.child(self.render_confirm_delete_all(cx)))
-            .when_some(self.confirm_delete_timer.clone(), |el, (id, name)| {
-                let strings = i18n::t(cx);
-                el.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .when(cfg!(test), |el| {
-                            el.debug_selector(|| "focus-timer-delete-modal".to_owned())
-                        })
-                        .child(
-                            ConfirmDialog::new(
-                                "focus-timer-delete",
-                                strings.confirm_delete_timer,
-                                strings.cancel,
-                                strings.delete,
-                            )
-                                .width(px(340.))
-                                .description(name)
-                                .destructive(true)
-                                .on_cancel(cx.listener(|this, _, _, cx| {
-                                    this.confirm_delete_timer = None;
-                                    cx.notify();
-                                }))
-                                .on_confirm(cx.listener(move |this, _, _, cx| {
-                                    this.confirm_delete_timer = None;
-                                    if let Err(err) = this.store.delete_focus_timer(id) {
-                                        desktop_common::logging::log_error("focus_ui", format!("failed to delete the timer: {err:#}"));
-                                    }
-                                    this.reload(cx);
-                                    desktop_common::data_version::data_changed_scoped(
-                            cx.entity_id(),
-                            desktop_common::data_version::DataScope::FOCUS,
-                            cx,
-                        );
-                                })),
-                        ),
-                )
-            })
-            .when_some(self.confirm_delete_record.clone(), |el, (id, desc)| {
-                el.child(self.render_confirm_delete_record(id, desc, cx))
-            })
+            .children(self.render_dialogs(window, cx))
             .into_any_element()
     }
 }

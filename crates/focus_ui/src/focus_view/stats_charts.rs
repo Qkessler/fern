@@ -3,7 +3,7 @@
 use fern_core::stats::{self, Bucket};
 use ui::Donut;
 
-use super::stats::{CARD_HEIGHT, StatsPage};
+use super::stats::{CARD_HEIGHT, Fit, StatsPage, donut_row};
 use super::*;
 
 /// Bars for the statistics charts, with a label under each; `highlight` marks one bar.
@@ -159,7 +159,7 @@ pub(super) fn change_line(text: String, delta: i64) -> impl IntoElement {
 impl FocusView {
     /// The Focus tab's "Details": focused time of a day, week or month per list, tag or task, as
     /// a ring chart with a legend.
-    pub(super) fn render_focus_details(&self, page: StatsPage, today: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_focus_details(&self, page: StatsPage, today: NaiveDate, fit: Fit, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let status = theme.status().clone();
@@ -236,7 +236,7 @@ impl FocusView {
                 .id(id)
                 .relative()
                 .px_2()
-                .h(px(27.))
+                .h(ui::adaptive::touch_size(px(27.), cx))
                 .gap_0p5()
                 .rounded(px(14.))
                 .border_1()
@@ -266,37 +266,45 @@ impl FocusView {
             let (first, last) = stats::buckets(period, day, week_start, 1)[0];
             if forward { last + chrono::Duration::days(1) } else { first - chrono::Duration::days(1) }
         };
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .child(Label::new(strings.stats_details).weight(FontWeight::SEMIBOLD).when(fit.tight, |label| label.truncate()));
+        let grouping = [
+            pill("details-by", 0, by_names[page.details_by as usize], by_options, cx),
+            pill("details-period", 1, period_names[period_index], period_options, cx),
+        ];
+        let arrow = |id: &'static str, icon: IconName, tip: &'static str, forward: bool, cx: &mut Context<Self>| {
+            IconButton::new(id, icon)
+                .size(px(22.))
+                .tooltip(Tooltip::text(tip))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.update_stats(cx, |p| p.details_day = step(p.details_day, forward));
+                }))
+        };
+        let shown_period = [
+            arrow("details-back", IconName::ChevronLeft, "←", false, cx).into_any_element(),
+            Label::new(label).size(LabelSize::Small).into_any_element(),
+            arrow("details-forward", IconName::ChevronRight, "→", true, cx).into_any_element(),
+        ];
+        let header = if fit.tight {
+            v_flex()
+                .gap_2()
+                .child(h_flex().gap_2().child(title).children(shown_period))
+                .child(h_flex().gap_2().children(grouping))
+                .into_any_element()
+        } else {
+            h_flex().gap_2().child(title).children(grouping).children(shown_period).into_any_element()
+        };
         v_flex()
             .min_h(px(CARD_HEIGHT))
             .p_4()
             .gap_2()
             .rounded(px(10.))
             .bg(theme.colors().surface_background)
+            .child(header)
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Label::new(strings.stats_details).weight(FontWeight::SEMIBOLD)))
-                    .child(pill("details-by", 0, by_names[page.details_by as usize], by_options, cx))
-                    .child(pill("details-period", 1, period_names[period_index], period_options, cx))
-                    .child(
-                        IconButton::new("details-back", IconName::ChevronLeft)
-                            .size(px(22.))
-                            .tooltip(Tooltip::text("←"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.update_stats(cx, |p| p.details_day = step(p.details_day, false)))),
-                    )
-                    .child(Label::new(label).size(LabelSize::Small))
-                    .child(
-                        IconButton::new("details-forward", IconName::ChevronRight)
-                            .size(px(22.))
-                            .tooltip(Tooltip::text("→"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.update_stats(cx, |p| p.details_day = step(p.details_day, true)))),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .py_2()
-                    .gap_6()
-                    .justify_center()
+                donut_row(fit.tight)
                     .child(
                         Donut::new(slices.iter().map(|(_, m, color)| (*m as f32, *color))).size(px(216.)).thickness(px(14.)).center(
                             v_flex()

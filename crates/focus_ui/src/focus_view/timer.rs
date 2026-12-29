@@ -19,6 +19,7 @@ impl FocusView {
             return false;
         }
         self.completed_in_chain = 0;
+        self.pane = compact::Pane::Timer;
         true
     }
 
@@ -42,6 +43,23 @@ impl FocusView {
             timer,
             cx,
         );
+    }
+
+    /// Starts what was picked from a list. In a page a stray tap must not end a session, so the one
+    /// that runs asks first.
+    pub(super) fn start_from_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        if self.in_page() && self.running.as_ref().is_some_and(|running| running.on_break.is_none()) {
+            self.request_finish(window, cx);
+            if self.running.is_some() {
+                return;
+            }
+        }
+        start(self, cx);
     }
 
     /// Starts a Pomodoro (`stopwatch == false`) or stopwatch (`stopwatch == true`) without a target task.
@@ -355,6 +373,8 @@ impl FocusView {
         let theme = cx.theme().clone();
         let id = timer.id;
         let played = timer.clone();
+        let tapped = timer.clone();
+        let tappable = crate::touch::active(cx) && !timer.archived;
         let group = SharedString::from(format!("timer-{id}"));
         let menu_open = self.timer_menu == Some(id);
         let archived = timer.archived;
@@ -363,11 +383,19 @@ impl FocusView {
         h_flex()
             .id(group.clone())
             .group(group.clone())
-            .h(px(40.))
+            .test_id(move || format!("timer-{id}"))
+            .h(ui::adaptive::touch_size(px(40.), cx))
             .px_2()
             .gap_2()
             .rounded(px(6.))
             .hover(|s| s.bg(theme.colors().ghost_element_hover))
+            .when(tappable, |row| {
+                row.relative().cursor_pointer().child(ui::TouchHighlight::new("press")).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.start_from_list(window, cx, |this, cx| this.start_from_timer(&tapped, cx));
+                    },
+                ))
+            })
             .child(icon_avatar(timer.icon.as_deref(), timer.color.as_deref(), &timer.name, px(26.), cx))
             .child(div().flex_1().min_w_0().child(Label::new(timer.name.clone()).truncate()))
             .child(Label::new(format_minutes(today_minutes, strings)).size(LabelSize::Small).color(Color::Muted))
@@ -387,6 +415,7 @@ impl FocusView {
                                     .icon_size(IconSize::Small)
                                     .tooltip(Tooltip::text(strings.more))
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
                                         this.timer_menu = if this.timer_menu == Some(id) { None } else { Some(id) };
                                         cx.notify();
                                     })),
@@ -451,7 +480,10 @@ impl FocusView {
                         .icon_size(IconSize::Small)
                         .icon_color(Color::Accent)
                         .tooltip(Tooltip::text(strings.focus_start))
-                        .on_click(cx.listener(move |this, _, _, cx| this.start_from_timer(&played, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_from_list(window, cx, |this, cx| this.start_from_timer(&played, cx));
+                        })),
                 )
             })
             .into_any_element()

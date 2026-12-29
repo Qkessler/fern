@@ -1,5 +1,6 @@
 //! Modal dialogs, popovers, manual record form, timer editor, batch management, and white noise controls.
 
+use super::panel::Panel;
 use super::*;
 
 /// The Focus Record's "+" form and "…" menu, as in the original.
@@ -66,7 +67,10 @@ impl FocusView {
     pub(super) fn open_record(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let note = self.sessions.iter().find(|s| s.id == id).map(|s| s.note.clone()).unwrap_or_default();
         self.record_note.update(cx, |input, cx| input.set_text(note, cx));
-        window.focus(&self.record_note.focus_handle(cx), cx);
+        // Reading a record doesn't need a phone's keyboard.
+        if !crate::touch::active(cx) {
+            window.focus(&self.record_note.focus_handle(cx), cx);
+        }
         self.open_record = Some(id);
         cx.notify();
     }
@@ -85,7 +89,7 @@ impl FocusView {
     }
 
     /// The original's Focus Record dialog: the record, its time and length, and a note.
-    pub(super) fn render_record_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_record_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.open_record?;
         let session = self.sessions.iter().find(|s| s.id == id)?;
         let strings = i18n::t(cx);
@@ -98,11 +102,11 @@ impl FocusView {
             crate::calendar::format_time(session.end_local(), strings, cx)
         );
         Some(
-            Modal::new("focus-record-modal")
+            Panel::new("focus-record-modal", window)
                 .width(px(420.))
                 .padding(px(16.))
                 .gap(px(8.))
-                .on_dismiss(cx.listener(|this, _, _, cx| this.close_record(cx)))
+                .on_dismiss(self.dismiss_panel(Self::close_record, cx))
                 .child(
                     h_flex()
                         .child(div().flex_1().child(Label::new(strings.focus_record).weight(FontWeight::SEMIBOLD)))
@@ -308,12 +312,13 @@ impl FocusView {
     fn render_batch_custom(&self, which: u8, first: Entity<TextInput>, second: Entity<TextInput>, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
-        let field = |input: Entity<TextInput>| h_flex().flex_1().h(px(28.)).px_2().rounded(px(6.)).border_1().border_color(theme.colors().border).child(input);
+        let field = |input: Entity<TextInput>| h_flex().flex_1().h(ui::adaptive::touch_size(px(28.), cx)).px_2().rounded(px(6.)).border_1().border_color(theme.colors().border).child(input);
+        let control = ui::adaptive::touch_size(px(26.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(26.))
+                .h(control)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -366,17 +371,17 @@ impl FocusView {
     /// "Select All", and Delete for the ticked ones.
     /// Batch Management or Add Timer, as the original shows them: in the middle of the view
     /// over a dimmed background.
-    pub(super) fn render_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(draft) = self.timer_draft.as_ref() {
-            Some(self.render_timer_draft(draft, cx))
+            Some(self.render_timer_draft(draft, window, cx))
         } else if self.record_menu == Some(RecordMenu::Batch) {
-            Some(self.render_batch(cx))
+            Some(self.render_batch(window, cx))
         } else {
             None
         }
     }
 
-    fn render_batch(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_batch(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let today = chrono::Local::now().date_naive();
         let filter = self.batch_filter;
@@ -402,7 +407,7 @@ impl FocusView {
         let choices: [&[&'static str]; 3] = [&strings.batch_dates, &strings.batch_lengths, &strings.batch_linked];
         let choices_len = move |which: u8| choices[which as usize].len();
         let theme = cx.theme().clone();
-        let filters = h_flex().gap_1().children((0..3u8).map(|which| {
+        let filters = h_flex().gap_1().when(crate::touch::active(cx), |el| el.flex_wrap()).children((0..3u8).map(|which| {
             let open = self.batch_menu == Some(which);
             let label: SharedString = match (which, filter.days, filter.minutes) {
                 (0, Some((first, last)), _) if filter.date == 7 => {
@@ -419,7 +424,7 @@ impl FocusView {
                     h_flex()
                         .id(SharedString::from(format!("batch-filter-{which}")))
                         .px_2()
-                        .h(px(22.))
+                        .h(ui::adaptive::touch_size(px(22.), cx))
                         .gap_1()
                         .rounded(px(4.))
                         .border_1()
@@ -473,6 +478,8 @@ impl FocusView {
                 .children(custom)
         }));
         let chosen = self.batch.len();
+        let touch = crate::touch::active(cx);
+        let compact = WidthClass::of(window) == WidthClass::Compact;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (day, sessions) in days {
             let ids: Vec<Id> = sessions.iter().map(|s| s.id).collect();
@@ -482,6 +489,7 @@ impl FocusView {
                     .id(SharedString::from(format!("batch-day-{day}")))
                     .gap_2()
                     .py_1()
+                    .when(touch, |row| row.min_h(ui::adaptive::TOUCH_TARGET))
                     .cursor_pointer()
                     .child(Checkbox::new(SharedString::from(format!("batch-day-box-{day}"))).size(px(14.)).toggle_state(whole))
                     .child(Label::new(crate::task_rows::short_date(day, strings)).size(LabelSize::Small).weight(FontWeight::SEMIBOLD))
@@ -511,6 +519,7 @@ impl FocusView {
                         .gap_2()
                         .py_1()
                         .items_start()
+                        .when(touch, |row| row.min_h(ui::adaptive::TOUCH_TARGET))
                         .cursor_pointer()
                         .child(Checkbox::new(SharedString::from(format!("batch-box-{id}"))).size(px(14.)).toggle_state(on))
                         .child(
@@ -532,8 +541,9 @@ impl FocusView {
             }
         }
         // A dialog in the middle of the window, closed with its ×, as in the original.
-        Modal::new("focus-modal")
+        Panel::new("focus-modal", window)
             .width(px(440.))
+            .on_pull(self.dismiss_panel(|this, cx| this.set_record_menu(None, cx), cx))
             .max_height(px(560.))
             .padding(px(16.))
             .gap(px(8.))
@@ -558,12 +568,20 @@ impl FocusView {
                     ),
             )
             .child(filters)
-            .child(v_scroll("batch-list-scroll", v_flex().id("batch-list").children(rows)).flex_1().min_h_0())
+            .child(
+                v_scroll("batch-list-scroll", v_flex().id("batch-list").when(compact, |list| list.pr(px(14.))).children(rows))
+                    // A sheet is as tall as what it holds.
+                    .map(|list| if compact { list.h(window.viewport_size().height * 0.45) } else { list.flex_1() })
+                    .min_h_0(),
+            )
             .child(
                 h_flex()
                     .child(
                         div()
                             .id("batch-select-all")
+                            .min_h(ui::adaptive::touch_size(px(0.), cx))
+                            .flex()
+                            .items_center()
                             .cursor_pointer()
                             .child(Label::new(strings.select_all).size(LabelSize::Small).color(Color::Accent))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -576,6 +594,9 @@ impl FocusView {
                         el.child(
                             div()
                                 .id("batch-delete")
+                                .min_h(ui::adaptive::touch_size(px(0.), cx))
+                                .flex()
+                                .items_center()
                                 .cursor_pointer()
                                 .child(Label::new(strings.delete).size(LabelSize::Small).color(Color::Error))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -611,10 +632,21 @@ impl FocusView {
         for input in [&name, &minutes] {
             cx.subscribe(input, |this, _, _: &crate::text_input::Submitted, cx| this.save_timer(cx)).detach();
         }
-        window.focus(&name.focus_handle(cx), cx);
+        let touch = crate::touch::active(cx);
+        if new || !touch {
+            window.focus(&name.focus_handle(cx), cx);
+        }
+        if new && touch {
+            window.request_virtual_keyboard();
+        }
         self.timer_menu = None;
         let icon_backup = (timer.icon.clone(), timer.color.clone());
         self.timer_draft = Some(TimerDraft { timer, name, minutes, new, icon_tab: None, icon_backup });
+        cx.notify();
+    }
+
+    fn close_timer_draft(&mut self, cx: &mut Context<Self>) {
+        self.timer_draft = None;
         cx.notify();
     }
 
@@ -641,7 +673,7 @@ impl FocusView {
     /// The original's "Add Timer" dialog, by its measures: the title and ×, a 35 px icon beside
     /// the name, the bold "Timer Mode", Pomo with its minutes in a field and Stopwatch, then Close
     /// and Save on the right.
-    fn render_timer_draft(&self, draft: &TimerDraft, cx: &mut Context<Self>) -> AnyElement {
+    fn render_timer_draft(&self, draft: &TimerDraft, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let timer = &draft.timer;
@@ -666,11 +698,13 @@ impl FocusView {
                 .border_color(if on { theme.colors().accent } else { theme.colors().text_muted })
                 .when(on, |el| el.child(div().size(px(8.)).rounded_full().bg(theme.colors().accent)))
         };
+        let control = ui::adaptive::touch_size(px(30.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
+                .test_id(move || id.to_owned())
                 .w(px(100.))
-                .h(px(30.))
+                .h(control)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -680,12 +714,44 @@ impl FocusView {
                 .when(!primary, |el| el.border_1().border_color(theme.colors().border).hover(|s| s.bg(theme.colors().element_hover)))
                 .child(Label::new(label).size(LabelSize::Small).when(primary, |label| label.color(Color::OnAccent)))
         };
-        let close = cx.listener(|this, _, _, cx| {
-            this.timer_draft = None;
-            cx.notify();
-        });
-        Modal::new("focus-modal")
+        let touch = crate::touch::active(cx);
+        let current_mins = draft.minutes.read(cx).text().trim().parse::<i64>().ok();
+        let minutes: &[i64] = if timer.stopwatch { &[] } else { &[15, 25, 45, 60] };
+        let presets = minutes.iter().map(|&mins| {
+            let active = current_mins == Some(mins);
+            div()
+                .id(SharedString::from(format!("timer-preset-{mins}")))
+                    .when(touch, |el| el.h(control).flex_1().flex().items_center().justify_center())
+                .px_2()
+                .py_0p5()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .bg(if active {
+                    theme.colors().accent.opacity(0.18)
+                } else {
+                    theme.colors().element_hover
+                })
+                .hover(|s| s.bg(theme.colors().accent.opacity(0.24)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(draft) = this.timer_draft.as_ref() {
+                        draft.minutes.update(cx, |input, cx| {
+                            input.set_text(mins.to_string(), cx);
+                        });
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    Label::new(mins.to_string())
+                        .size(LabelSize::XSmall)
+                        .color(if active { Color::Accent } else { Color::Muted }),
+                )
+        }).collect::<Vec<_>>();
+        // A finger needs a row of their own for them.
+        let (row_presets, touch_presets) = if touch { (Vec::new(), presets) } else { (presets, Vec::new()) };
+        let close = cx.listener(|this, _, _, cx| this.close_timer_draft(cx));
+        Panel::new("focus-modal", window)
             .width(px(442.))
+            .on_pull(self.dismiss_panel(Self::close_timer_draft, cx))
             .padding(px(20.))
             .gap(px(14.))
             .child(
@@ -722,8 +788,9 @@ impl FocusView {
                     )
                     .child(
                         h_flex()
+                            .test_id(|| "timer-name".to_owned())
                             .flex_1()
-                            .h(px(30.))
+                            .h(control)
                             .px_3()
                             .rounded(px(6.))
                             .border_1()
@@ -756,38 +823,9 @@ impl FocusView {
                             .child(draft.minutes.clone()),
                     )
                     .child(Label::new(strings.timer_mins))
-                    .when(!timer.stopwatch, |row| {
-                        let current_mins = draft.minutes.read(cx).text().trim().parse::<i64>().ok();
-                        row.children([15_i64, 25, 45, 60].into_iter().map(|mins| {
-                            let active = current_mins == Some(mins);
-                            div()
-                                .id(SharedString::from(format!("timer-preset-{mins}")))
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .bg(if active {
-                                    theme.colors().accent.opacity(0.18)
-                                } else {
-                                    theme.colors().element_hover
-                                })
-                                .hover(|s| s.bg(theme.colors().accent.opacity(0.24)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(draft) = this.timer_draft.as_ref() {
-                                        draft.minutes.update(cx, |input, cx| {
-                                            input.set_text(mins.to_string(), cx);
-                                        });
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(
-                                    Label::new(mins.to_string())
-                                        .size(LabelSize::XSmall)
-                                        .color(if active { Color::Accent } else { Color::Muted }),
-                                )
-                        }))
-                    }),
+                    .when(!touch, |row| row.children(row_presets)),
             )
+            .when(!touch_presets.is_empty(), |panel| panel.child(h_flex().gap_2().children(touch_presets)))
             .child(
                 h_flex()
                     .id("timer-stopwatch")
@@ -803,10 +841,7 @@ impl FocusView {
                     .pt_3()
                     .gap(px(8.))
                     .justify_end()
-                    .child(button("timer-close", strings.close, false).on_click(cx.listener(|this, _, _, cx| {
-                        this.timer_draft = None;
-                        cx.notify();
-                    })))
+                    .child(button("timer-close", strings.close, false).on_click(cx.listener(|this, _, _, cx| this.close_timer_draft(cx))))
                     .child(button("timer-save", strings.save, true).on_click(cx.listener(|this, _, _, cx| this.save_timer(cx)))),
             )
             .into_any_element()
@@ -935,11 +970,13 @@ impl FocusView {
                 }))
                 .into_any_element()
         };
+        let control = ui::adaptive::touch_size(px(30.), cx);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
+                .test_id(move || id.to_owned())
                 .w(px(100.))
-                .h(px(30.))
+                .h(control)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -979,18 +1016,24 @@ impl FocusView {
                 .min_w(px(163.))
                 .on_mouse_down_out(close)
                 .child(
-                    ListItem::new("focus-statistics")
-                        .height(px(34.))
-                        .start_slot(Icon::new(IconName::ChartPie).color(Color::Muted))
-                        .child(Label::new(strings.statistics))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_stats(cx))),
+                    div().test_id(|| "focus-statistics".to_owned()).child(
+                        ListItem::new("focus-statistics")
+                            .height(px(34.))
+                            .start_slot(Icon::new(IconName::ChartPie).color(Color::Muted))
+                            .child(Label::new(strings.statistics))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_stats(cx))),
+                    ),
                 )
                 .child(
-                    ListItem::new("focus-settings")
-                        .height(px(34.))
-                        .start_slot(Icon::new(IconName::Settings2).color(Color::Muted))
-                        .child(Label::new(strings.focus_settings))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_record_menu(Some(RecordMenu::Settings), cx))),
+                    div().test_id(|| "focus-settings".to_owned()).child(
+                        ListItem::new("focus-settings")
+                            .height(px(34.))
+                            .start_slot(Icon::new(IconName::Settings2).color(Color::Muted))
+                            .child(Label::new(strings.focus_settings))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_record_menu(Some(RecordMenu::Settings), cx);
+                            })),
+                    ),
                 )
                 .into_any_element(),
             RecordMenu::Settings => {
@@ -1089,23 +1132,26 @@ impl FocusView {
                 .min_w(px(178.))
                 .on_mouse_down_out(close)
                 .child(
-                    ListItem::new("focus-batch")
-                        .height(px(34.))
-                        .start_slot(Icon::new(IconName::ListChecks).color(Color::Muted))
-                        .child(Label::new(strings.batch_management))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.batch.clear();
-                            this.batch_filter = Default::default();
-                            this.set_record_menu(Some(RecordMenu::Batch), cx)
-                        })),
+                    div().test_id(|| "focus-batch".to_owned()).child(
+                        ListItem::new("focus-batch")
+                            .height(px(34.))
+                            .start_slot(Icon::new(IconName::ListChecks).color(Color::Muted))
+                            .child(Label::new(strings.batch_management))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.batch.clear();
+                                this.batch_filter = Default::default();
+                                this.set_record_menu(Some(RecordMenu::Batch), cx)
+                            })),
+                    ),
                 )
-                .child(
+                // A page can't choose where to save a file.
+                .when(!self.in_page(), |menu| menu.child(
                     ListItem::new("focus-export")
                         .height(px(34.))
                         .start_slot(Icon::new(IconName::SquareArrowOutUpRight).color(Color::Muted))
                         .child(Label::new(strings.export))
                         .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-                )
+                ))
                 .child(
                     div()
                         .when(cfg!(test), |el| el.debug_selector(|| "focus-delete-all-item".to_owned()))
@@ -1124,7 +1170,9 @@ impl FocusView {
                 .into_any_element(),
             RecordMenu::Add => {
                 let field = |input: Entity<TextInput>| {
-                    h_flex().h(px(30.)).px_2().rounded(px(6.)).bg(theme.colors().background).child(input)
+                    h_flex().h(ui::adaptive::touch_size(px(30.), cx)).px_2().rounded(px(6.)).bg(theme.colors().background)
+                        .when(crate::touch::active(cx), |field| field.border_1().border_color(theme.colors().border))
+                        .child(input)
                 };
                 popover(cx)
                     .w(px(280.))
@@ -1159,7 +1207,8 @@ impl FocusView {
                     .child(
                         div()
                             .id("record-save")
-                            .h(px(28.))
+                            .test_id(|| "record-save".to_owned())
+                            .h(ui::adaptive::touch_size(px(28.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1174,7 +1223,8 @@ impl FocusView {
         }
     }
 
-    pub(super) fn render_white_noise_button(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `named` spells out what it is, where nothing around it does.
+    pub(super) fn render_white_noise_button(&self, id: &'static str, named: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let noise = self.white_noise();
@@ -1182,7 +1232,10 @@ impl FocusView {
         let name = strings.focus_white_noise_names[noise.index()];
         h_flex()
             .id(id)
-            .h(px(28.))
+            .test_id(move || id.to_owned())
+            .relative()
+            .child(ui::TouchHighlight::new("press"))
+            .h(ui::adaptive::touch_size(px(28.), cx))
             .px_2()
             .gap_1()
             .rounded(px(6.))
@@ -1195,7 +1248,11 @@ impl FocusView {
                     .size(IconSize::XSmall)
                     .color(if active_noise { Color::Accent } else { Color::Muted }),
             )
-            .when(active_noise, |el| {
+            .when(named, |el| {
+                let color = if active_noise { Color::Accent } else { Color::Muted };
+                el.child(Label::new(format!("{}: {name}", strings.focus_white_noise)).size(LabelSize::Small).color(color))
+            })
+            .when(active_noise && !named, |el| {
                 el.child(Label::new(name).size(LabelSize::XSmall).color(Color::Accent))
             })
             .on_click(cx.listener(|this, _, _, cx| {

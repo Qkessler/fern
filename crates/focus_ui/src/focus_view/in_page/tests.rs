@@ -138,3 +138,149 @@ fn a_desktop_that_slept_starts_the_break_when_it_wakes(cx: &mut TestAppContext) 
     assert_eq!(store.focus_sessions().unwrap().len(), 1);
     assert_eq!(store.setting(RUNNING_SETTING).unwrap(), None);
 }
+
+fn page_window<'a>(
+    store: &Rc<Store>,
+    size: gpui::Size<Pixels>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<FocusView>, &'a mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        theme::init(cx);
+        cx.set_global(i18n::CurrentLocale(i18n::Locale::En));
+        ui::InputMode::Touch.set(cx);
+    });
+    let store = store.clone();
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let mut view = FocusView::new(store, cx);
+        view.run_in_page(cx);
+        view
+    });
+    cx.simulate_resize(size);
+    cx.run_until_parked();
+    (view, cx)
+}
+
+fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn end_after(minutes: i64, stopwatch: bool, view: &Entity<FocusView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.start_mode(stopwatch, cx);
+            view.running.as_mut().unwrap().timer.started_at -= minutes * MINUTE;
+            view.request_finish(window, cx);
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ending_asks_inside_the_page(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (view, cx) = page_window(&store, gpui::size(px(390.), px(844.)), cx);
+    end_after(10, false, &view, cx);
+    assert!(!cx.has_pending_prompt());
+    click("focus-finish-continue", cx);
+    view.read_with(cx, |view, _| assert!(!view.finish_prompt && !view.running.as_ref().unwrap().timer.is_paused()));
+    assert!(cx.debug_bounds("focus-finish-question").is_none());
+
+    cx.update(|window, cx| view.update(cx, |view, cx| view.request_finish(window, cx)));
+    cx.run_until_parked();
+    assert!(view.update(cx, |view, cx| view.dismiss_transient(cx)), "back lets the session go on");
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(!view.running.as_ref().unwrap().timer.is_paused()));
+
+    cx.update(|window, cx| view.update(cx, |view, cx| view.request_finish(window, cx)));
+    cx.run_until_parked();
+    click("focus-finish-end", cx);
+    view.read_with(cx, |view, _| assert!(view.running.is_none()));
+    assert_eq!(store.focus_sessions().unwrap().len(), 1);
+
+    end_after(10, false, &view, cx);
+    click("focus-finish-discard", cx);
+    view.read_with(cx, |view, _| assert!(view.running.is_none()));
+    assert_eq!(store.focus_sessions().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn a_long_stopwatch_is_reviewed_inside_the_page(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    for width in [390., 820.] {
+        let (view, cx) = page_window(&store, gpui::size(px(width), px(844.)), cx);
+        let windows = cx.windows().len();
+        end_after(90, true, &view, cx);
+        assert_eq!(cx.windows().len(), windows);
+        assert!(view.update(cx, |view, cx| view.dismiss_transient(cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("focus-review").is_none());
+        view.read_with(cx, |view, _| assert!(!view.running.as_ref().unwrap().timer.is_paused()));
+
+        cx.update(|window, cx| view.update(cx, |view, cx| view.request_finish(window, cx)));
+        cx.run_until_parked();
+        click("focus-review-save", cx);
+        view.read_with(cx, |view, _| assert!(view.running.is_none() && !view.finish_prompt));
+        assert!(cx.debug_bounds("focus-review").is_none());
+    }
+    assert_eq!(store.focus_sessions().unwrap().len(), 2);
+}
+
+const PHONE: gpui::Size<Pixels> = gpui::Size { width: px(390.), height: px(844.) };
+
+#[gpui::test]
+fn a_phone_opens_the_timers_and_the_records_from_the_timer(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (view, cx) = page_window(&store, PHONE, cx);
+    for (button, pane) in [("focus-open-timers", "focus-timers-pane"), ("focus-open-records", "focus-records-pane")] {
+        assert!(cx.debug_bounds("focus-timer-pane").is_some());
+        click(button, cx);
+        assert!(cx.debug_bounds(pane).is_some());
+        click("focus-pane-back", cx);
+        assert!(cx.debug_bounds(pane).is_none());
+    }
+    let goes_back = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.go_back(window, cx)))
+    };
+    assert!(!goes_back(cx), "the timer is where the section starts");
+    click("focus-open-records", cx);
+    assert!(goes_back(cx));
+}
+
+#[gpui::test]
+fn a_timer_picked_from_the_list_shows_the_running_clock(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let task = store.add_task("Write the report").unwrap();
+    store.set_due(task.id, Some(Local::now().date_naive()), None).unwrap();
+    let row: &'static str = Box::leak(format!("focus-task-{}", task.id).into_boxed_str());
+    let (view, cx) = page_window(&store, PHONE, cx);
+    click("focus-open-timers", cx);
+    click(row, cx);
+    assert!(cx.debug_bounds("focus-timer-pane").is_some());
+    let started = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer.started_at);
+
+    view.update(cx, |view, _| view.running.as_mut().unwrap().timer.started_at -= 10 * MINUTE);
+    click("focus-open-timers", cx);
+    click(row, cx);
+    assert!(cx.debug_bounds("focus-finish-question").is_some(), "a stray tap doesn't end the session");
+    click("focus-finish-continue", cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.running.as_ref().unwrap().timer.started_at, started - 10 * MINUTE);
+    });
+}
+
+#[gpui::test]
+fn every_statistics_tab_fits_a_phone(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (view, cx) = page_window(&store, PHONE, cx);
+    view.update(cx, |view, cx| view.open_stats_overview(cx));
+    cx.run_until_parked();
+    for tab in ["statistics-tab-0", "statistics-tab-1", "statistics-tab-2"] {
+        click(tab, cx);
+        let content = cx.debug_bounds("statistics-content").unwrap();
+        assert!(content.left() >= px(0.) && content.right() <= PHONE.width);
+    }
+    click("statistics-back", cx);
+    view.read_with(cx, |view, _| assert!(view.stats.is_none()));
+}

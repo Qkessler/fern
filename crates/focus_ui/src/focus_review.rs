@@ -36,9 +36,25 @@ fn duration(text: &str, maximum: i64) -> Option<i64> {
     Some(if selected == original { maximum / 1000 * 1000 } else { selected * 60_000 })
 }
 
+/// A stopwatch stopped for its review.
+#[derive(Clone, Copy)]
+pub(super) struct Stopped {
+    pub(super) elapsed: i64,
+    /// Whether it was already paused before.
+    pub(super) paused: bool,
+    pub(super) limited: bool,
+}
+
 impl FocusView {
-    pub(super) fn open_stopwatch_review(&mut self, title: String, elapsed: i64, paused: bool, limited: bool, parent: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_stopwatch_review(&mut self, title: String, stopped: Stopped, parent: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.entity();
+        if self.in_page() {
+            let review = cx.new(|cx| FocusReview::new(focus, title, stopped, true, parent, cx));
+            if let Some(page) = self.page.as_mut() { page.review = Some(review); }
+            self.finish_prompt = true;
+            cx.notify();
+            return;
+        }
         let strings = i18n::t(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(parent.display(cx).map(|display| display.id()), size(px(460.), px(400.)), cx))),
@@ -48,11 +64,11 @@ impl FocusView {
             ..Default::default()
         };
         self.finish_prompt = true;
-        match cx.open_window(options, |window, cx| cx.new(|cx| FocusReview::new(focus, title, elapsed, paused, limited, window, cx))) {
+        match cx.open_window(options, |window, cx| cx.new(|cx| FocusReview::new(focus, title, stopped, false, window, cx))) {
             Ok(handle) => self.review_window = Some(handle),
             Err(error) => {
                 self.finish_prompt = false;
-                if !paused && !limited && let Some(running) = self.running.as_mut() { running.timer.resume(now_ms()); }
+                if !stopped.paused && !stopped.limited && let Some(running) = self.running.as_mut() { running.timer.resume(now_ms()); }
                 desktop_common::logging::log_error("focus_ui", format!("failed to open the focus review: {error:#}"));
                 self.message = Some(strings.focus_review_open_failed.to_owned());
             }
@@ -69,6 +85,7 @@ pub(super) struct FocusReview {
     maximum: i64,
     paused: bool,
     limited: bool,
+    in_page: bool,
     resolved: bool,
     error: Option<&'static str>,
     hours_correction: Option<GpuiTask<()>>,
@@ -76,7 +93,8 @@ pub(super) struct FocusReview {
 }
 
 impl FocusReview {
-    fn new(focus: Entity<FocusView>, title: String, maximum: i64, paused: bool, limited: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(focus: Entity<FocusView>, title: String, stopped: Stopped, in_page: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Stopped { elapsed: maximum, paused, limited } = stopped;
         let rounded = rounded_minutes(maximum);
         let hours = cx.new(|cx| {
             let mut input = TextInput::new(Mode::SingleLine, "0", cx);
@@ -94,12 +112,14 @@ impl FocusReview {
         }
         cx.subscribe_in(&hours, window, |this, _, _: &crate::text_input::Changed, window, cx| this.correct_field(true, window, cx)).detach();
         cx.subscribe_in(&minutes, window, |this, _, _: &crate::text_input::Changed, window, cx| this.correct_field(false, window, cx)).detach();
-        window.focus(&hours.focus_handle(cx), cx);
-        let weak = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            weak.update(cx, |this: &mut Self, cx| this.restore(cx)).ok();
-            true
-        });
+        if !in_page {
+            window.focus(&hours.focus_handle(cx), cx);
+            let weak = cx.weak_entity();
+            window.on_window_should_close(cx, move |_, cx| {
+                weak.update(cx, |this: &mut Self, cx| this.restore(cx)).ok();
+                true
+            });
+        }
         cx.on_release(|this, cx| this.restore(cx)).detach();
         Self {
             focus,
@@ -109,6 +129,7 @@ impl FocusReview {
             maximum,
             paused,
             limited,
+            in_page,
             resolved: false,
             error: None,
             hours_correction: None,
@@ -178,6 +199,10 @@ impl FocusReview {
         }
     }
 
+    fn close_window(&self, window: &mut Window) {
+        if !self.in_page { window.remove_window(); }
+    }
+
     fn restore(&mut self, cx: &mut App) {
         if self.resolved { return; }
         self.resolved = true;
@@ -185,7 +210,7 @@ impl FocusReview {
         self.minutes_correction = None;
         self.focus.update(cx, |focus, cx| {
             focus.finish_prompt = false;
-            focus.review_window = None;
+            focus.forget_review();
             if !self.paused && !self.limited && let Some(running) = focus.running.as_mut() { running.timer.resume(now_ms()); }
             cx.notify();
         });
@@ -195,7 +220,12 @@ impl FocusReview {
         // EnsureTimingDialog::get_CanCancel, RVA 0x000cd666, and its Escape handler.
         if self.limited { return; }
         self.restore(cx);
-        window.remove_window();
+        self.close_window(window);
+    }
+
+    /// As cancelling, for a review in a page.
+    pub(super) fn go_on(&mut self, cx: &mut Context<Self>) {
+        if !self.limited { self.restore(cx); }
     }
 
     pub(super) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -208,11 +238,11 @@ impl FocusReview {
             focus.continuation = None;
             focus.cycle.reset();
             focus.finish_prompt = false;
-            focus.review_window = None;
+            focus.forget_review();
             focus.message = None;
             cx.notify();
         });
-        window.remove_window();
+        self.close_window(window);
     }
 
     pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,7 +269,7 @@ impl FocusReview {
             focus.continuation = None;
             focus.cycle.reset();
             focus.finish_prompt = false;
-            focus.review_window = None;
+            focus.forget_review();
             focus.message = None;
             focus.reload(cx);
             desktop_common::data_version::data_changed_scoped(
@@ -254,7 +284,7 @@ impl FocusReview {
                 self.resolved = true;
                 self.hours_correction = None;
                 self.minutes_correction = None;
-                window.remove_window();
+                self.close_window(window);
             }
             Err(error) => { self.error = Some(error); cx.notify(); }
         }
@@ -274,10 +304,10 @@ impl Render for FocusReview {
         let hours_focused = self.hours.focus_handle(cx).is_focused(window);
         let minutes_focused = self.minutes.focus_handle(cx).is_focused(window);
         v_flex()
-            .size_full()
-            .p_5()
+            .test_id(|| "focus-review".to_owned())
+            .when(self.in_page, |el| el.w_full())
+            .when(!self.in_page, |el| el.size_full().p_5().bg(bg))
             .gap_3()
-            .bg(bg)
             .text_color(text_color)
             .key_context("FocusReview")
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -321,11 +351,15 @@ impl Render for FocusReview {
                     )))
             .child(Label::new(format!("{} – {}", clock(MIN_FOCUS_MS), clock(self.maximum))).size(LabelSize::Small).color(Color::Muted))
             .when_some(self.error, |el, error| el.child(Label::new(error).size(LabelSize::Small).color(Color::Error)))
-            .child(div().flex_1())
+            .when(!self.in_page, |el| el.child(div().flex_1()))
             .child(h_flex().gap_2()
                 .child(
                     div()
                         .id("focus-review-discard")
+                        .test_id(|| "focus-review-discard".to_owned())
+                        .min_h(ui::adaptive::touch_size(px(0.), cx))
+                        .flex()
+                        .items_center()
                         .px_3()
                         .py_2()
                         .rounded(px(6.))
@@ -339,6 +373,10 @@ impl Render for FocusReview {
                     el.child(
                         div()
                             .id("focus-review-cancel")
+                            .test_id(|| "focus-review-cancel".to_owned())
+                            .min_h(ui::adaptive::touch_size(px(0.), cx))
+                            .flex()
+                            .items_center()
                             .px_3()
                             .py_2()
                             .rounded(px(6.))
@@ -351,6 +389,10 @@ impl Render for FocusReview {
                 .child(
                     div()
                         .id("focus-review-save")
+                        .test_id(|| "focus-review-save".to_owned())
+                        .min_h(ui::adaptive::touch_size(px(0.), cx))
+                        .flex()
+                        .items_center()
                         .px_3()
                         .py_2()
                         .rounded(px(6.))
