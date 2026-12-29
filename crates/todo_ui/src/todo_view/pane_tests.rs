@@ -209,6 +209,25 @@ fn a_long_press_opens_the_task_menu_as_a_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_habits_menu_is_a_sheet_on_a_phone_and_stays_inside_a_desktop_window(cx: &mut TestAppContext) {
+    let mut screen = screen(PHONE, InputMode::Touch, cx);
+    let habit = screen.store.add_habit("Meditate").unwrap().id;
+    let near_the_corner = gpui::point(px(380.), px(790.));
+    screen.update(|view, _, cx| {
+        view.reload(cx);
+        view.overlays.habit_menu = Some((habit, near_the_corner));
+        cx.notify();
+    });
+    assert!(screen.shown("bottom-sheet"));
+
+    screen.update(|_, _, cx| InputMode::Mouse.set(cx));
+    screen.resize(DESKTOP);
+    assert!(!screen.shown("bottom-sheet"));
+    let menu = screen.bounds("habit-menu").unwrap();
+    assert!(menu.bottom() <= px(DESKTOP.1), "{menu:?}");
+}
+
+#[gpui::test]
 fn date_priority_and_list_open_as_sheets_only_in_a_compact_touch_window(cx: &mut TestAppContext) {
     let mut screen = screen(PHONE, InputMode::Touch, cx);
     let row = screen.row();

@@ -159,96 +159,92 @@ impl TodoView {
         let name = habit.name;
         let name_sw = name.clone();
         Some(
-            div()
-                .id("todo-habit-ctx")
-                .absolute()
-                .left(pos.x)
-                .top(pos.y)
-                .occlude()
-                .child(
-                    popover(cx)
-                        .min_w(px(176.))
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.overlays.habit_menu = None;
-                            cx.notify();
-                        }))
-                        .child(
-                            ListItem::new("todo-habit-open")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::FernHabit).color(Color::Muted))
-                                .child(Label::new(strings.section_habits))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    cx.emit(OpenHabit(id));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            ListItem::new("todo-habit-pomo")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::Timer).color(Color::Muted))
-                                .child(Label::new(strings.habit_start_pomo))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    cx.emit(StartHabitFocus { habit_id: id, title: name.clone(), stopwatch: false });
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            ListItem::new("todo-habit-sw")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::Clock).color(Color::Muted))
-                                .child(Label::new(strings.habit_start_stopwatch))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    cx.emit(StartHabitFocus { habit_id: id, title: name_sw.clone(), stopwatch: true });
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            ListItem::new("todo-habit-skip")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::Minus).color(Color::Muted))
-                                .child(Label::new(strings.habit_skip))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    let res = this.store.skip_habit_date(id, today);
-                                    this.check(res);
-                                    desktop_common::data_version::data_changed(cx.entity_id(), cx);
-                                    this.reload_today_habits(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            ListItem::new("todo-habit-undone")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::Ban).color(Color::Muted))
-                                .child(Label::new(strings.habit_unachieved))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    let res = this.store.mark_checkin_undone(id, today);
-                                    this.check(res);
-                                    desktop_common::data_version::data_changed(cx.entity_id(), cx);
-                                    this.reload_today_habits(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            ListItem::new("todo-habit-reset")
-                                .height(px(32.))
-                                .start_slot(Icon::new(IconName::RotateCcw).color(Color::Muted))
-                                .child(Label::new(strings.habit_reset))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.overlays.habit_menu = None;
-                                    let res = this.store.reset_checkin(id, today, true);
-                                    this.check(res);
-                                    desktop_common::data_version::data_changed(cx.entity_id(), cx);
-                                    this.reload_today_habits(cx);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element(),
+            task_menu::place(
+                pos,
+                popover(cx)
+                    .debug_selector(|| "habit-menu".to_owned())
+                    .min_w(px(176.))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.overlays.habit_menu = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        ListItem::new("todo-habit-open")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::FernHabit).color(Color::Muted))
+                            .child(Label::new(strings.section_habits))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                cx.emit(OpenHabit(id));
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ListItem::new("todo-habit-pomo")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::Timer).color(Color::Muted))
+                            .child(Label::new(strings.habit_start_pomo))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                cx.emit(StartHabitFocus { habit_id: id, title: name.clone(), stopwatch: false });
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ListItem::new("todo-habit-sw")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::Clock).color(Color::Muted))
+                            .child(Label::new(strings.habit_start_stopwatch))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                cx.emit(StartHabitFocus { habit_id: id, title: name_sw.clone(), stopwatch: true });
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ListItem::new("todo-habit-skip")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::Minus).color(Color::Muted))
+                            .child(Label::new(strings.habit_skip))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                let res = this.store.skip_habit_date(id, today);
+                                this.check(res);
+                                desktop_common::data_version::data_changed(cx.entity_id(), cx);
+                                this.reload_today_habits(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ListItem::new("todo-habit-undone")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::Ban).color(Color::Muted))
+                            .child(Label::new(strings.habit_unachieved))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                let res = this.store.mark_checkin_undone(id, today);
+                                this.check(res);
+                                desktop_common::data_version::data_changed(cx.entity_id(), cx);
+                                this.reload_today_habits(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ListItem::new("todo-habit-reset")
+                            .height(px(32.))
+                            .start_slot(Icon::new(IconName::RotateCcw).color(Color::Muted))
+                            .child(Label::new(strings.habit_reset))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlays.habit_menu = None;
+                                let res = this.store.reset_checkin(id, today, true);
+                                this.check(res);
+                                desktop_common::data_version::data_changed(cx.entity_id(), cx);
+                                this.reload_today_habits(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            ),
         )
     }
 
