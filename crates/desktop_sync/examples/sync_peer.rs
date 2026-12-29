@@ -5,13 +5,14 @@
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db sync
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db add "Buy milk"
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db complete <task id>
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db note <task id> "Two litres"
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db list
 //! ```
 
 use anyhow::{Context as _, Result, bail, ensure};
 use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
 use fern_core::sync::SyncConfig;
-use fern_core::{Store, Task};
+use fern_core::{Id, Store, Task};
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
@@ -21,6 +22,7 @@ commands:
   sync             exchange changes with the server
   add TITLE        add a task to the Inbox
   complete ID      complete a task
+  note ID TEXT     replace a task's notes
   list             list every task
 
 environment variables for sync:
@@ -40,7 +42,8 @@ fn main() -> Result<()> {
     let answer = match command {
         ["sync"] => sync(&store)?,
         ["add", title] => task_json(&store.add_task(title)?),
-        ["complete", id] => complete(&store, id)?,
+        ["complete", id] => edit(&store, id, |task_id| store.complete(task_id, true).map(drop))?,
+        ["note", id, text] => edit(&store, id, |task_id| store.set_notes(task_id, text))?,
         ["list"] => store.tasks()?.iter().map(task_json).collect(),
         _ => bail!("{USAGE}"),
     };
@@ -65,10 +68,10 @@ fn sync(store: &Store) -> Result<Value> {
     Ok(json!({ "applied": outcome.applied, "conflicts_preserved": outcome.conflicts_preserved }))
 }
 
-fn complete(store: &Store, argument: &str) -> Result<Value> {
+fn edit(store: &Store, argument: &str, change: impl FnOnce(Id) -> Result<()>) -> Result<Value> {
     let task_id = argument.parse().with_context(|| format!("{argument} is not a task id"))?;
     ensure!(store.task(task_id)?.is_some(), "there is no task {task_id}");
-    store.complete(task_id, true)?;
+    change(task_id)?;
     let task = store.task(task_id)?.context("the task is gone")?;
     Ok(task_json(&task))
 }
