@@ -14,7 +14,7 @@ Fern uses a layered Cargo workspace so crates compile in parallel and edits to o
   - `crates/i18n` (`fern_i18n`): static translation tables (13 locales: `EN`, `RU`, `ZH_CN`, `ZH_TW`, `DE`, `ES`, `FR`, `PT_BR`, `JA`, `KO`, `PL`, `IT`, `TR`) and `CurrentLocale` global. Every new UI string must be added to all locales in `Strings`.
 - **Shared Desktop Layers**
   - `crates/desktop_common`: app paths (`paths`), global actions (`actions`), `keymap`, date/time formatting (`calendar`), `text_input`, `touch`/`touch_keyboard`, `markdown_toolbar`, `export`, `sync_types`, `task_snapshot`, `plugin_bus`, `undo`, `DataVersion`, `StickyOpener`, layout constants, and small cross-view presenters (`colors`, `habit_helpers`, `countdown_helpers`).
-  - `crates/desktop_sync` handles native Cloud and self-hosted HTTP, the paginated exchange, CalDAV and iCal subscriptions.
+  - `crates/desktop_sync` handles native Cloud and self-hosted HTTP, the browser `fetch` transport, the paginated exchange, CalDAV and iCal subscriptions.
   - `crates/plugins` hosts the headless QuickJS runtime, permission checks, manifest parsing and plugin API. `crates/plugin_ui` renders plugin views and settings.
   - `crates/task_ui`: reusable task components shared across views (`drag`, `task_rows`, `task_menu`, `due_picker`, `lists_panel`, `list_dialog`, `tag_dialog`, `print`, `task_detail`).
 - **Parallel Feature Crates** *(independent siblings — compile in parallel)*
