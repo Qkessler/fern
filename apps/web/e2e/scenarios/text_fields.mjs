@@ -22,6 +22,20 @@ function fieldState(fern) {
   });
 }
 
+/** iOS opens the keyboard only for a field that takes the focus while the page handles the finger. */
+async function recordFocusEvents(page) {
+  await page.evaluate(() => {
+    const { focus } = HTMLElement.prototype;
+    window.focusEvents = [];
+    HTMLElement.prototype.focus = function recordedFocus(...options) {
+      // Only set while an event is being dispatched, so not in a later frame or timer.
+      if (this.classList.contains("text-field")) window.focusEvents.push(window.event?.type ?? "none");
+      return focus.apply(this, options);
+    };
+  });
+  return () => page.evaluate(() => window.focusEvents.splice(0));
+}
+
 /** Text boxes are the browser's own while a finger uses them, and stay in step with Fern's. */
 export async function run({ fern, screenshot }) {
   const { page } = fern;
@@ -30,8 +44,10 @@ export async function run({ fern, screenshot }) {
   const devtools = await page.context().newCDPSession(page);
   const { id } = await fern.task(TASK);
 
+  const takeFocusEvents = await recordFocusEvents(page);
   await fern.tap("floating-add");
   await until("the add field to be ready", ({ active: field }) => field?.placeholder.includes("Inbox"));
+  assert.equal((await takeFocusEvents())[0], "pointerup", "the add button focuses its field inside the tap");
   for (const text of ["g", "ぎゅ", "牛乳"]) {
     await devtools.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
   }
@@ -90,8 +106,10 @@ export async function run({ fern, screenshot }) {
   await fern.tap("pane-back");
   await until("the keyboard to close", ({ active: field }) => !field);
   await fern.tap("bottom-tab-more");
+  await takeFocusEvents();
   await fern.tap("more-search");
   await until("search to be ready to type in", ({ active: field }) => field?.value === "");
+  assert.equal((await takeFocusEvents())[0], "pointerup", "search focuses its field inside the tap");
   await fern.type("quarterly");
   await page.waitForTimeout(1000);
   assert.equal((await active()).value, "quarterly");
