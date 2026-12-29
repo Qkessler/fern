@@ -481,7 +481,7 @@ impl TodoView {
                     .child(
                         div()
                             .id(SharedString::from(format!("subproject-more-{sub_id}")))
-                            .opacity(if crate::touch::active() { 1. } else { 0. })
+                            .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                             .group_hover(group, |s| s.opacity(1.))
                             .child(
                                 IconButton::new(SharedString::from(format!("subproject-more-btn-{sub_id}")), IconName::Ellipsis)
@@ -1046,7 +1046,7 @@ impl TodoView {
                 .into_any_element()
         };
         // A finger gets a wider target around the box, which does the same.
-        let marker = if crate::touch::active() && task.kind != Kind::Note && !read_only {
+        let marker = if crate::touch::active(cx) && task.kind != Kind::Note && !read_only {
             div()
                 .id("marker-target")
                 .p(px(8.))
@@ -1327,7 +1327,7 @@ impl TodoView {
                         .id(SharedString::from(format!("trash-actions-{id}")))
                         .flex_none()
                         .gap_1()
-                        .opacity(if crate::touch::active() { 1. } else { 0. })
+                        .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                         .group_hover(group.clone(), |s| s.opacity(1.))
                         .child(
                             IconButton::new(SharedString::from(format!("restore-button-{id}")), IconName::RotateCcw)

@@ -27,6 +27,17 @@ pub const COLLAPSE_BELOW: f32 = 120.;
 
 pub use desktop_common::colors::{LIST_COLORS, parse_color};
 
+/// What a click or a finger hits around a color's dot.
+pub(crate) fn swatch_target(id: SharedString, dot: Div, cx: &App) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .when(crate::touch::active(cx), |el| {
+            el.w(px(34.)).h(ui::adaptive::TOUCH_TARGET).flex().items_center().justify_center()
+        })
+        .child(dot)
+}
+
 /// The title of a view for the list header.
 pub fn title(view: &View, lists: &[List], filters: &[fern_core::SmartFilter], strings: &Strings, cx: &App) -> SharedString {
     match view {
@@ -542,7 +553,7 @@ pub fn render(
     };
     let on_hover_only = |text: &'static str, button: IconButton| {
         div()
-            .when(!crate::touch::active() || active_drag.is_some(), |el| el.invisible())
+            .when(!crate::touch::active(cx) || active_drag.is_some(), |el| el.invisible())
             .when(active_drag.is_none(), |el| el.group_hover(SharedString::from(format!("heading-{text}")), |s| s.visible()))
             .child(button)
     };
@@ -654,6 +665,7 @@ pub fn render(
                         .group(fold_group.clone())
                         .flex_none()
                         .size(px(CHEVRON_SLOT_W))
+                        .when(crate::touch::active(cx), |el| el.h_full().w(px(32.)))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -673,7 +685,11 @@ pub fn render(
                         })
                         .into_any_element()
                 } else {
-                    div().flex_none().size(px(CHEVRON_SLOT_W)).into_any_element()
+                    div()
+                        .flex_none()
+                        .size(px(CHEVRON_SLOT_W))
+                        .when(crate::touch::active(cx), |el| el.w(px(32.)))
+                        .into_any_element()
                 })
             })
             .child(icon)
@@ -835,8 +851,13 @@ pub fn render(
                         .id(fold_group.clone())
                         .group(fold_group.clone())
                         .absolute()
-                        .left(px(-6.))
-                        .top(px(11.))
+                        .map(|el| {
+                            if crate::touch::active(cx) {
+                                el.left(px(-6.)).top_0().w(px(30.)).h_full().flex().items_center()
+                            } else {
+                                el.left(px(-6.)).top(px(11.))
+                            }
+                        })
                         .cursor_pointer()
                         .child(
                             ui::motion::disclosure(folded)
@@ -897,7 +918,7 @@ pub fn render(
         let (on_add, on_menu, on_fold, on_start) =
             (on_panel.clone(), on_panel.clone(), on_panel.clone(), on_panel.clone());
         let hover = |el: Stateful<Div>| {
-            el.when(!crate::touch::active() || active_drag.is_some(), |el| el.invisible())
+            el.when(!crate::touch::active(cx) || active_drag.is_some(), |el| el.invisible())
                 .when(active_drag.is_none(), |el| el.group_hover("tags-heading", |s| s.visible()))
         };
         let dragged_section = DraggedSidebarSection { section: SidebarSection::Tags, label: strings.tags.into() };
@@ -921,7 +942,7 @@ pub fn render(
                 h_flex()
                     .id("tags-heading")
                     .group("tags-heading")
-                    .h(px(36.))
+                    .h(touch_size(px(36.), cx))
                     .pt_1()
                     .px_2()
                     .gap_1()
@@ -936,6 +957,7 @@ pub fn render(
                             .group("tags-fold")
                             .absolute()
                             .left(px(-4.))
+                            .when(crate::touch::active(cx), |el| el.invisible())
                             .child(
                                 ui::motion::disclosure(tags_collapsed)
                                     .size(IconSize::XSmall)
@@ -953,6 +975,9 @@ pub fn render(
                         div()
                             .id("tags-menu")
                             .group("tags-menu")
+                            .when(crate::touch::active(cx), |el| {
+                                el.size(ui::adaptive::TOUCH_TARGET).flex().items_center().justify_center()
+                            })
                             .tooltip(Tooltip::text(strings.more))
                             .child(
                                 Icon::new(IconName::Ellipsis)
@@ -1363,7 +1388,16 @@ fn mini_calendar(
         let on_select = on_select.clone();
         // Columns of equal width that may be narrower than the circle (the column is), so the
         // letters stay over the numbers.
-        div().flex_1().min_w_0().flex().justify_center().child(
+        let touch = crate::touch::active(cx);
+        let pick = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| on_select(View::Day(date), window, cx);
+        div()
+            .id(SharedString::from(format!("mini-slot-{date}")))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .justify_center()
+            .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).items_center().on_click(pick.clone()))
+            .child(
             v_flex()
                 .id(SharedString::from(format!("mini-day-{date}")))
                 .relative()
@@ -1373,7 +1407,7 @@ fn mini_calendar(
                 .when(!filled, |el| el.hover(|s| s.bg(colors.list_hover)))
                 .when(filled, |el| el.bg(colors.accent.opacity(0.75)).child(selection.marker()).hover(|s| s.opacity(0.9)))
                 .tooltip(Tooltip::text(calendar::format_date(date, strings, cx)))
-                .on_click(move |_, window, cx| on_select(View::Day(date), window, cx))
+                .when(!touch, |el| el.on_click(pick))
                 .items_center()
                 .justify_center()
                 .rounded_full()
@@ -1407,12 +1441,27 @@ fn mini_calendar(
         .right_0()
         .flex()
         .justify_center()
-        .when(!crate::touch::active(), |el| el.invisible())
+        .when(!crate::touch::active(cx), |el| el.invisible())
         .group_hover("mini-calendar", |s| s.visible())
         .child(
             div()
                 .id("mini-calendar-toggle")
                 .group("mini-calendar-toggle")
+                .relative()
+                .when(crate::touch::active(cx), |el| {
+                    let toggle = toggle.clone();
+                    el.child(
+                        div()
+                            .id("mini-calendar-toggle-target")
+                            .absolute()
+                            .top(px(-24.))
+                            .left(px(-14.))
+                            .w(px(64.))
+                            .h(ui::adaptive::TOUCH_TARGET)
+                            .occlude()
+                            .on_click(move |_, window, cx| toggle(MiniAction::Toggle, window, cx)),
+                    )
+                })
                 .w(px(36.))
                 .h(px(12.))
                 .flex()

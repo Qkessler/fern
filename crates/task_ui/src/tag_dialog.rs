@@ -81,7 +81,7 @@ fn dropdown(id: &'static str, text: SharedString, open: bool, width: f32, cx: &A
     h_flex()
         .id(id)
         .w(px(width))
-        .h(px(32.))
+        .h(touch_size(px(32.), cx))
         .px_2p5()
         .rounded(px(6.))
         .border_1()
@@ -237,20 +237,20 @@ impl Render for TagDialog {
             .chain(LIST_COLORS.iter().map(|c| Some(*c)))
             .map(|value| {
                 let selected = color.as_deref() == value;
-                div()
-                    .id(SharedString::from(format!("tag-color-{}", value.unwrap_or("none"))))
+                let id = SharedString::from(format!("tag-color-{}", value.unwrap_or("none")));
+                let dot = div()
                     .size(px(22.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
                     .border_1()
                     .border_color(if selected { theme.colors().accent } else { gpui::transparent_black() })
                     .child(match parse_color(value) {
                         Some(fill) => div().size(px(16.)).rounded_full().bg(fill).into_any_element(),
                         None => Icon::new(IconName::Ban).size(IconSize::Small).color(Color::Muted).into_any_element(),
-                    })
+                    });
+                crate::lists_panel::swatch_target(id, dot, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.color = value.map(str::to_owned);
                         cx.notify();
@@ -258,13 +258,13 @@ impl Render for TagDialog {
             })
             .collect();
         let row = |label: &'static str, content: AnyElement| {
-            h_flex().h(px(38.)).child(div().w(px(80.)).flex_none().child(Label::new(label))).child(content)
+            h_flex().h(touch_size(px(38.), cx)).child(div().w(px(80.)).flex_none().child(Label::new(label))).child(content)
         };
         let body = v_flex()
             .gap_2()
             .child(
                 h_flex()
-                    .h(px(36.))
+                    .h(touch_size(px(36.), cx))
                     .px_2p5()
                     .gap_2()
                     .rounded(px(6.))
@@ -272,7 +272,7 @@ impl Render for TagDialog {
                     .child(Icon::new(IconName::Tag).size(IconSize::Small).color(Color::Muted))
                     .child(div().flex_1().child(self.name.clone())),
             )
-            .child(row(strings.tag_color, h_flex().gap(px(3.)).children(swatches).into_any_element()))
+            .child(row(strings.tag_color, h_flex().when(!crate::touch::active(cx), |el| el.gap(px(3.))).children(swatches).into_any_element()))
             .child(row(strings.parent_tag, parent_field.into_any_element()))
             .children(self.error.clone().map(|e| Label::new(e).size(LabelSize::Small).color(Color::Error)))
             .into_any_element();

@@ -495,6 +495,7 @@ pub const KO: Strings = Strings {
     filter_examples: "예시",
     filter_example_names: ["오늘 마감이며 중요한 일", "기한이 지났거나 우선순위가 높음", "받은함 외의 날짜 없는 할 일", "진행 중인 할 일"],
     close: "닫기",
+    back: "뒤로",
     edit_matrix: "매트릭스 편집",
     matrix_dates: ["기한 지남", "오늘", "내일", "나중에", "날짜 없음"],
     order: "순서",

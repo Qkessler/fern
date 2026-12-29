@@ -340,6 +340,7 @@ impl TaskDetail {
         let done_count = self.checklist.iter().filter(|r| r.item.completed).count();
         let muted_text = sticky.map_or(theme.colors().text_muted, |t| t.muted);
         let delete_hover = sticky.map_or(theme.status().error, |t| t.error);
+        let touch = crate::touch::active(cx);
         v_flex()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(total > 0, |el| {
@@ -398,15 +399,16 @@ impl TaskDetail {
                     .id(SharedString::from(format!("item-{id}")))
                     .debug_selector(move || format!("checklist-item-{id}"))
                     .group(row_group.clone())
-                    .min_h(px(30.))
+                    .min_h(touch_size(px(30.), cx))
                     .items_start()
                     .gap_2()
-                    .py_1()
-                    .child(div().mt(px(3.)).child(checkbox))
+                    .when(!touch, |el| el.py_1())
+                    .child(div().mt(px(if touch { 15. } else { 3. })).child(checkbox))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .when(touch, |el| el.py(px(11.)))
                             .when(done, |el| el.text_color(muted_text).line_through())
                             .child(row.input.clone()),
                     )
@@ -417,7 +419,10 @@ impl TaskDetail {
                                 .flex_none()
                                 .px_1()
                                 .text_color(muted_text)
-                                .opacity(if crate::touch::active() { 1. } else { 0. })
+                                .when(touch, |el| {
+                                    el.size(ui::adaptive::TOUCH_TARGET).flex().items_center().justify_center()
+                                })
+                                .opacity(if touch { 1. } else { 0. })
                                 .group_hover(row_group, |s| s.opacity(1.))
                                 .hover(move |s| s.text_color(delete_hover))
                                 .cursor_pointer()
@@ -430,7 +435,7 @@ impl TaskDetail {
             .when(!read_only, |el| {
                 el.child(
                     h_flex()
-                        .min_h(px(30.))
+                        .min_h(touch_size(px(30.), cx))
                         .gap_2()
                         .child(Icon::new(IconName::Plus).size(IconSize::Small).when_some(sticky, |i, t| i.color(t.muted)))
                         .child(div().flex_1().child(self.new_item.clone())),
@@ -578,7 +583,7 @@ impl TaskDetail {
                                     el.child(
                                         div()
                                             .debug_selector(move || format!("subtask-unlink-{id}"))
-                                            .opacity(if crate::touch::active() { 1. } else { 0. })
+                                            .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                                             .group_hover(group_name.clone(), |s| s.opacity(1.))
                                             .child(
                                                 IconButton::new(SharedString::from(format!("subtask-unlink-btn-{id}")), IconName::X)
@@ -624,7 +629,7 @@ impl TaskDetail {
             .when(can_add, |el| {
                 el.child(
                     h_flex()
-                        .min_h(px(30.))
+                        .min_h(touch_size(px(30.), cx))
                         .px_2()
                         .gap_2()
                         .child(Icon::new(IconName::Plus).size(IconSize::Small).when_some(sticky, |i, t| i.color(t.muted)))

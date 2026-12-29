@@ -184,7 +184,7 @@ impl TodoView {
         let hover = cx.theme().colors().text_muted.opacity(0.18);
         h_flex().id(SharedString::from(name.clone())).debug_selector(move || name)
             .role(gpui::Role::Button).aria_label(label.clone())
-            .when(!selected && !crate::touch::active(), |el| el.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+            .when(!selected && !crate::touch::active(cx), |el| el.opacity(0.).group_hover(group, |s| s.opacity(1.)))
             .absolute().right(px(CLOSE_INSET)).top(px((TAB_HEIGHT - CLOSE_SIZE) / 2.))
             .flex_none().size(px(CLOSE_SIZE)).justify_center().rounded(px(6.)).cursor_pointer()
             .hover(move |s| s.bg(hover))

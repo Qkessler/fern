@@ -121,7 +121,7 @@ impl SummaryView {
                             .child(Label::new(template.name.clone()).size(LabelSize::Small).color(if selected { Color::Accent } else { Color::Default }))
                             .child(
                                 div()
-                                    .when(!crate::touch::active(), |el| el.invisible())
+                                    .when(!crate::touch::active(cx), |el| el.invisible())
                                     .group_hover(group, |s| s.visible())
                                     .when(cfg!(test), |el| el.debug_selector(move || format!("delete-template-{id}")))
                                     .child(

@@ -7,6 +7,7 @@ pub use gpui::{
 };
 pub use theme::ActiveTheme;
 
+pub use crate::adaptive::touch_size;
 pub use crate::{
     Button, ButtonSize, ButtonVariant, Checkbox, Chip, Clickable, Color, ConfirmDialog,
     Disableable, Divider, EmptyState, FocusRestorer, Icon, IconButton, IconName, IconSize, Label,

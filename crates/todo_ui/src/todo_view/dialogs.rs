@@ -126,7 +126,7 @@ impl TodoView {
                 el.child(div().flex_1()).child(
                     div()
                         .relative()
-                        .opacity(if self.overlays.section_menu == Some(id) || crate::touch::active() { 1. } else { 0. })
+                        .opacity(if self.overlays.section_menu == Some(id) || crate::touch::active(cx) { 1. } else { 0. })
                         .group_hover(group, |s| s.opacity(1.))
                         .child(
                             div()

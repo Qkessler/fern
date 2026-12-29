@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::{
-    Clickable, Color, Icon, IconName, IconSize, Label, ListItem, Placement, PopoverAttachment, Toggleable, popover,
+    InputMode, adaptive, Clickable, Color, Icon, IconName, IconSize, Label, ListItem, Placement, PopoverAttachment, Toggleable, popover,
     v_flex, v_scroll,
 };
 
@@ -17,11 +17,13 @@ type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 struct TriggerState {
     bounds: Cell<Option<gpui::Bounds<gpui::Pixels>>>,
     pending: Cell<Option<gpui::Task<()>>>,
+    folded: Cell<bool>,
 }
 
 /// A menu item with a chevron that opens a side menu while hovered, as menus do in the
 /// original. The owner keeps which side menu is open and passes it as `open`; hovering another
-/// item of the menu should close it.
+/// item of the menu should close it. A finger cannot hover, so a tap opens and folds it, and in a
+/// bottom sheet it unfolds under its item.
 #[derive(IntoElement)]
 pub struct SubmenuItem {
     id: ElementId,
@@ -130,6 +132,9 @@ impl RenderOnce for SubmenuItem {
                 (trigger.clone(), trigger)
             })
         });
+        if InputMode::of(cx).is_touch() && self.on_hover.is_some() {
+            return self.render_for_touch(trigger, window, cx).into_any_element();
+        }
         let mut placement = self.placement;
         if let Some(bounds) = trigger.bounds.get() {
             let needed = self.panel.as_ref().map_or(gpui::px(180.), |(width, _)| *width) + gpui::px(18.);
@@ -219,5 +224,77 @@ impl RenderOnce for SubmenuItem {
             })
             .child(item)
             .children(menu)
+            .into_any_element()
+    }
+}
+
+impl SubmenuItem {
+    fn render_for_touch(self, trigger: Rc<TriggerState>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.open {
+            trigger.folded.set(false);
+        }
+        let open = self.open && !trigger.folded.get();
+        let was_open = self.open;
+        let handler = self.on_hover;
+        let selector = format!("submenu-{}", self.id);
+        let content_selector = format!("submenu-content-{}", self.id);
+        let inline = adaptive::uses_sheets(window, cx);
+        let item = ListItem::new(self.id.clone())
+            .toggle_state(open)
+            .when_some(self.icon, |item, icon| item.start_slot(Icon::new(icon).color(Color::Icon)))
+            .child(Label::new(self.label))
+            .end_slot(
+                crate::h_flex().gap_1p5().children(self.badge).child(
+                    Icon::new(if open && inline { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                ),
+            )
+            .when_some(self.height, |item, height| item.height(height))
+            .on_click(move |_, window, cx| {
+                trigger.folded.set(was_open && !trigger.folded.get());
+                if !was_open && let Some(handler) = &handler {
+                    handler(&true, window, cx);
+                }
+                window.refresh();
+            });
+        let content = open.then(|| {
+            let rows = match self.panel {
+                Some((width, content)) => div()
+                    .when(!inline, |el| el.w(width))
+                    .child(content)
+                    .into_any_element(),
+                None if inline => v_flex().children(self.items).into_any_element(),
+                None => v_scroll(
+                    (self.id.clone(), "submenu-scroll"),
+                    v_flex().id((self.id.clone(), "submenu-items")).p_1().children(self.items),
+                )
+                .max_h(gpui::px(320.))
+                .compact()
+                .into_any_element(),
+            };
+            let bounds = self.bounds.map(|bounds| {
+                gpui::canvas(move |area, _, _| bounds.set(Some(area)), |_, _, _, _| {}).absolute().inset_0()
+            });
+            if inline {
+                div()
+                    .debug_selector(move || content_selector)
+                    .relative()
+                    .pl(crate::tokens::spacing::XXL)
+                    .child(rows)
+                    .children(bounds)
+                    .into_any_element()
+            } else {
+                let panel = popover(cx)
+                    .debug_selector(move || content_selector)
+                    .relative()
+                    .min_w(gpui::px(180.))
+                    .p_0()
+                    .child(rows)
+                    .children(bounds);
+                PopoverAttachment::new(self.placement, panel).into_any_element()
+            }
+        });
+        div().id(self.id).debug_selector(move || selector).relative().child(item).children(content)
     }
 }

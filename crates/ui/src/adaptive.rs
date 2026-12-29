@@ -93,17 +93,41 @@ pub fn touch_size(size: Pixels, cx: &App) -> Pixels {
 
 /// How far the window's bottom edge is covered by the on-screen keyboard or the home indicator.
 pub fn covered_bottom(window: &Window) -> Pixels {
-    (window.viewport_size().height - window.fully_visible_bounds().bottom()).max(px(0.))
+    (window.viewport_size().height - visible_bounds(window).bottom()).max(px(0.))
 }
 
 /// How far the window's top edge is covered by a status bar or a notch.
 pub fn covered_top(window: &Window) -> Pixels {
-    window.fully_visible_bounds().top().max(px(0.))
+    visible_bounds(window).top().max(px(0.))
 }
 
 /// The part of the window that content may use.
 pub fn visible_bounds(window: &Window) -> Bounds<Pixels> {
+    #[cfg(debug_assertions)]
+    if let Some(covered) = simulated::COVERED.get() {
+        let viewport = window.viewport_size();
+        return Bounds::from_corners(
+            gpui::point(covered.left, covered.top),
+            gpui::point(viewport.width - covered.right, viewport.height - covered.bottom),
+        );
+    }
     window.fully_visible_bounds()
+}
+
+/// Stands in for a notch or a keyboard in headless screenshots, whose windows have neither.
+#[cfg(debug_assertions)]
+pub mod simulated {
+    use std::cell::Cell;
+
+    use gpui::{Edges, Pixels};
+
+    thread_local! {
+        pub(super) static COVERED: Cell<Option<Edges<Pixels>>> = const { Cell::new(None) };
+    }
+
+    pub fn cover(edges: Option<Edges<Pixels>>) {
+        COVERED.set(edges);
+    }
 }
 
 /// Put this in a window's root element. It keeps [`InputMode`] current, and turns a long press

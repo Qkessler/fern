@@ -154,7 +154,7 @@ pub fn render<V: TagMenuHost>(
     let icon_button = |id: SharedString, icon: IconName, color: Color, selected: bool| {
         div()
             .id(id)
-            .size(px(30.))
+            .size(touch_size(px(30.), cx))
             .flex()
             .items_center()
             .justify_center()
@@ -200,7 +200,7 @@ pub fn render<V: TagMenuHost>(
                     .id(SharedString::from(format!("task-menu-horizon-{key}")))
                     .debug_selector(move || format!("task-menu-horizon-{key}"))
                     .flex_1()
-                    .h(px(24.))
+                    .h(touch_size(px(24.), cx))
                     .px(px(3.))
                     .rounded(px(5.))
                     .border_1()
@@ -233,7 +233,7 @@ pub fn render<V: TagMenuHost>(
                     div()
                         .id("task-menu-horizon-clear")
                         .debug_selector(|| "task-menu-horizon-clear".to_owned())
-                        .size(px(24.))
+                        .size(touch_size(px(24.), cx))
                         .flex_none()
                         .rounded(px(5.))
                         .flex()
@@ -466,11 +466,7 @@ fn on_hover<V: 'static>(act: &Act<V>, index: MenuSide, side: Option<MenuSide>, c
 
 /// Places the menu at a point of the window, kept inside it.
 pub fn place(position: gpui::Point<Pixels>, menu: AnyElement) -> AnyElement {
-    let panel = ui::motion::appear("context-menu", div().relative()
-        .child(ui::motion::panel_edge(0., -3.)).child(menu), 0., -3.);
-    gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(8.)).child(panel))
-        .with_priority(1)
-        .into_any_element()
+    ui::PopoverAttachment::at(position, menu).into_any_element()
 }
 
 #[cfg(test)]

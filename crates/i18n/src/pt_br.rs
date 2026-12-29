@@ -495,6 +495,7 @@ pub const PT_BR: Strings = Strings {
     filter_examples: "Exemplos",
     filter_example_names: ["Para hoje e importantes", "Atrasadas ou prioridade alta", "Tarefas sem data fora da Entrada", "Tarefas em andamento"],
     close: "Fechar",
+    back: "Voltar",
     edit_matrix: "Editar Matriz",
     matrix_dates: ["Atrasadas", "Hoje", "Amanhã", "Depois", "Sem Data"],
     order: "Ordem",

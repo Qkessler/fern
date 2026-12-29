@@ -265,6 +265,7 @@ pub fn render_month_grid(
     let highlight_today_bg = cfg.highlight_today_bg;
     let accent_today_text = cfg.accent_today_text;
     let wrap_span = cfg.wrap_in_span_background;
+    let touch = ui::adaptive::InputMode::of(cx).is_touch();
 
     let selection = ui::motion::Indicator::default();
     let marker = selection.background(
@@ -284,7 +285,7 @@ pub fn render_month_grid(
         };
 
         let mut cell = div()
-            .id(elem_id)
+            .id(elem_id.clone())
             .when_some(debug_prefix, |el, dbg_prefix| {
                 el.debug_selector(move || format!("{dbg_prefix}-day-{date}"))
             });
@@ -325,13 +326,23 @@ pub fn render_month_grid(
                         Color::Default
                     }),
             )
-            .on_click(move |_, window, cx| on_pick(date, window, cx));
+            .when(!touch, |el| {
+                let on_pick = on_pick.clone();
+                el.on_click(move |_, window, cx| on_pick(date, window, cx))
+            });
 
         div()
+            .id((gpui::ElementId::from(elem_id), "slot"))
             .flex_1()
             .flex()
             .justify_center()
             .when(wrap_span && in_range, |el| el.bg(range_bg))
+            // The whole slot answers a finger, which is wider than a day.
+            .when(touch, |el| {
+                el.h(ui::adaptive::TOUCH_TARGET)
+                    .items_center()
+                    .on_click(move |_, window, cx| on_pick(date, window, cx))
+            })
             .child(cell)
             .into_any_element()
     })

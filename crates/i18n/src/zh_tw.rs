@@ -494,6 +494,7 @@ pub const ZH_TW: Strings = Strings {
     filter_examples: "範例",
     filter_example_names: ["今日且高優先順序", "已逾期或高優先順序", "收件匣以外的無日期任務", "進行中的任務"],
     close: "關閉",
+    back: "返回",
     edit_matrix: "編輯矩陣",
     matrix_dates: ["已逾期", "今天", "明天", "稍後", "無日期"],
     order: "排序",

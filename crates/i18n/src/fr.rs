@@ -495,6 +495,7 @@ pub const FR: Strings = Strings {
     filter_examples: "Exemples",
     filter_example_names: ["Pour aujourd'hui et importantes", "En retard ou priorité haute", "Tâches sans date hors boîte de réception", "Tâches en cours"],
     close: "Fermer",
+    back: "Retour",
     edit_matrix: "Modifier la matrice",
     matrix_dates: ["En retard", "Aujourd'hui", "Demain", "Plus tard", "Sans date"],
     order: "Ordre",

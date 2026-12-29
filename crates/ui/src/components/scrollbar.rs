@@ -5,6 +5,7 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, canvas, div,
     fill, point, px, size,
 };
+use gpui::prelude::FluentBuilder as _;
 use theme::ActiveTheme as _;
 
 const TRACK_THICKNESS: f32 = 12.;
@@ -672,7 +673,7 @@ impl Styled for ScrollView {
 }
 
 impl RenderOnce for ScrollView {
-    fn render(mut self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = match self.handle {
             Some(handle) => handle,
             None => window.with_global_id((self.id.clone(), "v-scroll").into(), |global_id, window| {
@@ -698,12 +699,43 @@ impl RenderOnce for ScrollView {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .track_scroll(&handle);
+            .track_scroll(&handle)
+            .when(crate::InputMode::of(cx).is_touch(), |viewport| {
+                let handle = handle.clone();
+                // Comes last, so that everything before it has asked by then.
+                viewport.child(
+                    gpui::canvas(move |_, window, cx| reveal_requested(&handle, window, cx), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_0(),
+                )
+            });
         if self.outer.style().max_size.height.is_some() {
             viewport.style().max_size.height = self.outer.style().max_size.height;
         }
 
         self.outer.child(viewport).child(bar)
+    }
+}
+
+/// Brings what a child asked for with [`Window::request_autoscroll`] into view, e.g. a field that
+/// the on-screen keyboard has just covered.
+fn reveal_requested(handle: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    const MARGIN: Pixels = px(8.);
+    let Some(target) = window.take_autoscroll() else { return };
+    let viewport = handle.bounds();
+    let below = (target.bottom() + MARGIN - viewport.bottom()).max(px(0.));
+    let above = (viewport.top() - target.top() + MARGIN).max(px(0.));
+    let shift = if below > px(0.) { -below } else { above };
+    if shift == px(0.) {
+        return;
+    }
+    let mut offset = handle.offset();
+    offset.y = (offset.y + shift).clamp(-handle.max_offset().y, px(0.));
+    if offset != handle.offset() {
+        handle.set_offset(offset);
+        window.defer(cx, |window, _| window.refresh());
     }
 }
 

@@ -494,6 +494,7 @@ pub static ZH_CN: Strings = Strings {
     filter_examples: "示例",
     filter_example_names: ["今日且高优先级", "逾期或高优先级", "收件箱以外无日期任务", "进行中的任务"],
     close: "关闭",
+    back: "返回",
     edit_matrix: "编辑矩阵",
     matrix_dates: ["已逾期", "今天", "明天", "稍后", "无日期"],
     order: "排序",

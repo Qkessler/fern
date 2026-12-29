@@ -495,6 +495,7 @@ pub const PL: Strings = Strings {
     filter_examples: "Przykłady",
     filter_example_names: ["Na dzisiaj i ważne", "Zaległe lub wysoki priorytet", "Zadania bez daty spoza Skrzynki", "Zadania w trakcie"],
     close: "Zamknij",
+    back: "Wstecz",
     edit_matrix: "Edytuj macierz",
     matrix_dates: ["Zaległe", "Dzisiaj", "Jutro", "Później", "Bez daty"],
     order: "Kolejność",

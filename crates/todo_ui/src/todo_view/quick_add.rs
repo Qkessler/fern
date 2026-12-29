@@ -120,7 +120,7 @@ impl TodoView {
                     })
                     .child(
                         div()
-                            .opacity(if crate::touch::active() { 1. } else { 0. })
+                            .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                             .group_hover(group, |s| s.opacity(1.))
                             .when(cfg!(test), |el| el.debug_selector(move || format!("delete-template-{id}")))
                             .child(

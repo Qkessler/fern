@@ -788,7 +788,7 @@ impl MatrixView {
                     )
                     .child(
                         div()
-                            .opacity(if touch::active() { 1. } else { 0. })
+                            .opacity(if touch::active(cx) { 1. } else { 0. })
                             .group_hover(header_group.clone(), |s| s.opacity(1.))
                             .child(
                                 IconButton::new(SharedString::from(format!("quadrant-add-{quadrant}")), IconName::Plus)
@@ -803,7 +803,7 @@ impl MatrixView {
                     .child(
                         div()
                             .relative()
-                            .opacity(if self.menu == Some(quadrant) || touch::active() { 1. } else { 0. })
+                            .opacity(if self.menu == Some(quadrant) || touch::active(cx) { 1. } else { 0. })
                             .group_hover(header_group, |s| s.opacity(1.))
                             .child(
                                 IconButton::new(SharedString::from(format!("quadrant-more-{quadrant}")), IconName::Ellipsis)

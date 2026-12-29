@@ -68,10 +68,13 @@ enum TitleBarPlatform {
     MacOs,
     Linux,
     Windows,
+    Browser,
 }
 
 const fn current_platform() -> TitleBarPlatform {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_family = "wasm") {
+        TitleBarPlatform::Browser
+    } else if cfg!(target_os = "macos") {
         TitleBarPlatform::MacOs
     } else if cfg!(any(target_os = "linux", target_os = "freebsd")) {
         TitleBarPlatform::Linux
@@ -158,6 +161,8 @@ fn title_bar_height_for_platform(
                 px(32.)
             }
         }
+        // The browser draws the window's buttons outside the page.
+        TitleBarPlatform::Browser => px(8.),
     }
 }
 
@@ -183,7 +188,7 @@ fn sidebar_top_inset_for_platform(
             let traffic_light_clearance = if fullscreen { px(12.) } else { px(46.) };
             traffic_light_clearance.max(strip)
         }
-        TitleBarPlatform::Linux | TitleBarPlatform::Windows => strip,
+        TitleBarPlatform::Linux | TitleBarPlatform::Windows | TitleBarPlatform::Browser => strip,
     }
 }
 

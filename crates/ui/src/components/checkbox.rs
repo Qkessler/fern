@@ -2,13 +2,14 @@ use std::time::Duration;
 use web_time::Instant;
 
 use gpui::{
-    App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, RenderOnce, StatefulInteractiveElement, Styled, Window, canvas, div, fill,
+    App, Bounds, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, Pixels, RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, fill,
     point, prelude::FluentBuilder as _, px, size,
 };
 use theme::ActiveTheme;
 
 use crate::traits::ClickHandler;
+use super::icon_button::TouchTarget;
 use crate::{Clickable, Icon, IconName, IconSize, Toggleable};
 
 pub const CHECKBOX_COMPLETION_DURATION: Duration = Duration::from_millis(180);
@@ -95,7 +96,24 @@ impl Clickable for Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let target = TouchTarget::around(self.size, cx);
+        let on_click = self.on_click.take_if(|_| target.enlarged);
+        let Some(on_click) = on_click else { return self.render_box(window, cx).into_any_element() };
+        let reach = div()
+            .id((self.id.clone(), "touch-target"))
+            .size(target.size)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(on_click)
+            .child(self.render_box(window, cx));
+        target.overhang(reach)
+    }
+}
+
+impl Checkbox {
+    fn render_box(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let colors = cx.theme().colors();
         if self.dismissed {
             return div()

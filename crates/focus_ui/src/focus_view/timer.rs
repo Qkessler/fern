@@ -354,7 +354,7 @@ impl FocusView {
             .child(
                 div()
                     .relative()
-                    .opacity(if menu_open || crate::touch::active() { 1. } else { 0. })
+                    .opacity(if menu_open || crate::touch::active(cx) { 1. } else { 0. })
                     .group_hover(group, |s| s.opacity(1.))
                     .child(
                         div()

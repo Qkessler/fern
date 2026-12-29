@@ -65,9 +65,17 @@ impl TaskDetail {
         let theme = cx.theme().clone();
         let sticky = self.sticky_tokens();
         let read_only = self.is_read_only();
+        let touch = crate::touch::active(cx);
         h_flex()
+            .id("tags-row")
             .flex_wrap()
             .gap_1()
+            // The chips are too small for a finger, so all of the row opens the picker.
+            .when(touch && !read_only, |el| {
+                el.min_h(ui::adaptive::TOUCH_TARGET).on_click(cx.listener(|this, _, window, cx| {
+                    this.open_tags(Popup::InlineTags, window, cx);
+                }))
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // The Estimation (Start Focus → Estimation), which opens it again.
             .children(self.session.task.as_ref().and_then(|t| t.estimate).map(|estimate| {
@@ -78,21 +86,25 @@ impl TaskDetail {
                 let chip_color = sticky.map_or(Color::Accent, |t| Color::Custom(t.accent));
                 let chip_bg = sticky.map_or_else(|| theme.colors().accent.opacity(0.2), |t| t.surface);
                 let chip_hover = sticky.map_or_else(|| theme.colors().accent.opacity(0.3), |t| t.accent.opacity(0.2));
-                h_flex()
-                    .id("estimate-chip")
+                let face = h_flex()
                     .h(px(18.))
                     .px(px(6.))
                     .gap_1()
                     .rounded_full()
                     .bg(chip_bg)
-                    .when(!read_only, |el| {
-                        el.cursor_pointer()
-                            .hover(move |s| s.bg(chip_hover))
-                            .tooltip(Tooltip::text(strings.estimation))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_popup(Popup::Estimate, cx)))
-                    })
+                    .when(!read_only, |el| el.hover(move |s| s.bg(chip_hover)))
                     .child(Icon::new(IconName::CircleDot).size(IconSize::XSmall).color(chip_color))
-                    .child(Label::new(text).size(LabelSize::XSmall).color(chip_color))
+                    .child(Label::new(text).size(LabelSize::XSmall).color(chip_color));
+                h_flex()
+                    .id("estimate-chip")
+                    .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET))
+                    .when(!read_only, |el| {
+                        el.cursor_pointer().tooltip(Tooltip::text(strings.estimation)).on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_popup(Popup::Estimate, cx)
+                        }))
+                    })
+                    .child(face)
             }))
             // As the original's, a tag is a plain chip; a click opens the tag picker, where it is
             // unticked.
@@ -100,7 +112,7 @@ impl TaskDetail {
                 let key = SharedString::from(format!("tag-place-{tag}"));
                 let chip = div()
                     .id(SharedString::from(format!("tag-chip-{tag}")))
-                    .when(!read_only, |el| {
+                    .when(!read_only && !touch, |el| {
                         el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
                             this.open_tags(Popup::InlineTags, window, cx);
                         }))
@@ -143,9 +155,9 @@ impl TaskDetail {
                         .cursor_pointer()
                         .hover(move |s| s.bg(add_hover))
                         .child(Icon::new(IconName::Plus).size(IconSize::Custom(px(11.))).color(add_color))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_tags(Popup::InlineTags, window, cx);
-                        }))
+                        .when(!touch, |el| {
+                            el.on_click(cx.listener(|this, _, window, cx| this.open_tags(Popup::InlineTags, window, cx)))
+                        })
                         .when(self.sticky_style.is_none() && self.session.popup == Some(Popup::InlineTags), |el| {
                             el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_tags_popup(cx)))
                         }),
@@ -284,7 +296,7 @@ impl TaskDetail {
         } = *meta;
         // Keep both side controls level with the date even when later badges wrap.
         // The 48 px header has 8 px padding on each side and a 1 px bottom border.
-        let first_row_height = px(31.);
+        let first_row_height = touch_size(px(31.), cx);
         h_flex()
             .debug_selector(|| "task-detail-header".into())
             .when(self.top_inset, |el| el.mt(desktop_common::layout::header_inset(window, cx)))
@@ -399,6 +411,7 @@ impl TaskDetail {
                             (_, Some((label, color))) => h_flex()
                                 .id("deadline-date")
                                 .debug_selector(|| "task-detail-deadline".into())
+                                .when(crate::touch::active(cx), |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                                 .min_w_0()
                                 .max_w_full()
                                 .flex_shrink(1.)
@@ -454,6 +467,7 @@ impl TaskDetail {
                         el.child(
                             h_flex()
                                 .id("detail-in-progress-badge")
+                                .when(crate::touch::active(cx), |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                                 .debug_selector(|| "task-detail-in-progress".into())
                                 .flex_none()
                                 .px_1p5()
@@ -553,7 +567,7 @@ impl TaskDetail {
         h_flex()
             .debug_selector(|| "task-detail-completed-bar".into())
             .flex_none()
-            .h(px(34.))
+            .h(touch_size(px(34.), cx))
             .px_5()
             .border_b_1()
             .border_color(theme.colors().border)
@@ -561,6 +575,7 @@ impl TaskDetail {
             .child(
                 h_flex()
                     .id("completed-at")
+                    .when(crate::touch::active(cx), |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                     .debug_selector(|| "task-detail-completed-at".into())
                     .relative()
                     .gap_1p5()
@@ -634,7 +649,7 @@ impl TaskDetail {
                     h_flex()
                         .flex_none()
                         .gap_0p5()
-                        .opacity(if crate::touch::active() { 1. } else { 0. })
+                        .opacity(if crate::touch::active(cx) { 1. } else { 0. })
                         .group_hover("detail-parent-row", |s| s.opacity(1.))
                         .child(
                             IconButton::new("detail-edit-parent", IconName::Pencil)
@@ -677,7 +692,7 @@ impl TaskDetail {
     ) -> impl IntoElement {
         h_flex()
             .id("detail-location-row")
-            .h(px(30.))
+            .h(touch_size(px(30.), cx))
             .px_2()
             .gap_2()
             .rounded(px(6.))
@@ -825,6 +840,7 @@ impl TaskDetail {
                             with_tip(
                                 label_button("list", list_icon, list_name, muted, button_hover)
                                     .flex_shrink(1.)
+                                    .when(crate::touch::active(cx), |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                                     .debug_selector(|| "task-detail-list".to_owned()),
                                 "list-tip",
                                 strings.move_to,

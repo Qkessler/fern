@@ -192,7 +192,7 @@ impl TodoView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let available = ui::PopoverAttachment::available_size(window);
+        let available = ui::PopoverAttachment::available_size(window, cx);
         popover(cx)
             .w(px(260.).min(available.width.max(px(0.))))
             .max_h(available.height.max(px(0.)))

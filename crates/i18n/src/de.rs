@@ -495,6 +495,7 @@ pub const DE: Strings = Strings {
     filter_examples: "Beispiele",
     filter_example_names: ["Heute fällig und wichtig", "Überfällig oder hohe Priorität", "Undatiert außerhalb des Eingangs", "Aufgaben in Arbeit"],
     close: "Schließen",
+    back: "Zurück",
     edit_matrix: "Matrix bearbeiten",
     matrix_dates: ["Überfällig", "Heute", "Morgen", "Später", "Ohne Datum"],
     order: "Reihenfolge",

@@ -240,7 +240,7 @@ impl TodoView {
                             .id(SharedString::from(format!("card-box-{id}")))
                             .pt(px(2.))
                             .debug_selector(move || format!("kanban-checkbox-{id}"))
-                            .when(crate::touch::active() && !read_only, |el| {
+                            .when(crate::touch::active(cx) && !read_only, |el| {
                                 el.p(px(8.)).m(px(-8.)).on_click(cx.listener(move |this, _, _, cx| {
                                     if cx.has_active_drag() {
                                         return;

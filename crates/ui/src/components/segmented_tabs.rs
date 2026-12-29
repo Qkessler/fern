@@ -93,6 +93,7 @@ impl RenderOnce for SegmentedTabs {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let full_width = self.full_width;
+        let touch = crate::InputMode::of(cx).is_touch();
         let selection = crate::motion::Indicator::default();
         let key = self.tabs.first().map(|tab| (tab.id.clone(), "selection"));
 
@@ -125,7 +126,7 @@ impl RenderOnce for SegmentedTabs {
                     .id(tab.id)
                     .when(full_width, |el| el.flex_1().min_w_0())
                     .when(!full_width, |el| el.flex_none())
-                    .h(px(26.))
+                    .h(if touch { crate::adaptive::TOUCH_TARGET } else { px(26.) })
                     .px_2p5()
                     .gap_1p5()
                     .justify_center()

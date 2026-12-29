@@ -495,6 +495,7 @@ pub const ES: Strings = Strings {
     filter_examples: "Ejemplos",
     filter_example_names: ["Para hoy e importantes", "Vencidas o prioridad alta", "Sin fecha fuera de la bandeja de entrada", "Tareas en progreso"],
     close: "Cerrar",
+    back: "Atrás",
     edit_matrix: "Editar matriz",
     matrix_dates: ["Vencidas", "Hoy", "Mañana", "Más adelante", "Sin fecha"],
     order: "Orden",

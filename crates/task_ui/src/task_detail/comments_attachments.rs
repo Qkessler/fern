@@ -183,7 +183,7 @@ impl TaskDetail {
                     .id(id)
                     .debug_selector(move || id.to_owned())
                     .flex_1()
-                    .h(px(24.))
+                    .h(touch_size(px(24.), cx))
                     .px_1p5()
                     .flex()
                     .items_center()
@@ -282,7 +282,7 @@ impl TaskDetail {
                     h_flex()
                         .id("comment-edit-time-row")
                         .debug_selector(|| "task-comment-time-row".to_owned())
-                        .h(px(28.))
+                        .h(touch_size(px(28.), cx))
                         .px_1()
                         .gap_2()
                         .rounded(px(6.))
@@ -315,7 +315,7 @@ impl TaskDetail {
                             .gap_1()
                             .child(
                                 h_flex()
-                                    .h(px(28.))
+                                    .h(touch_size(px(28.), cx))
                                     .px_2()
                                     .rounded(px(6.))
                                     .bg(theme.colors().background)
@@ -534,7 +534,7 @@ impl TaskDetail {
                         el.child(
                             h_flex()
                                 .gap_0p5()
-                                .when(!crate::touch::active(), |el| el.invisible())
+                                .when(!crate::touch::active(cx), |el| el.invisible())
                                 .group_hover(group_name, |s| s.visible())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(
@@ -633,7 +633,7 @@ impl TaskDetail {
             .pb_2()
             .child(
                 h_flex()
-                    .h(px(36.))
+                    .h(touch_size(px(36.), cx))
                     .pl_3()
                     .pr_1()
                     .gap_1()
@@ -729,7 +729,7 @@ impl TaskDetail {
                 })
                 .child(
                     h_flex()
-                        .h(px(36.))
+                        .h(touch_size(px(36.), cx))
                         .px_2()
                         .gap_2()
                         .group_hover(group_name, move |s| s.bg(hover_bg))

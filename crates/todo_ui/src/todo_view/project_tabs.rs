@@ -809,7 +809,7 @@ impl TodoView {
         let nav = &self.projects;
         let theme = cx.theme().clone();
         let menu = nav.menu;
-        let available = PopoverAttachment::available_size(window);
+        let available = PopoverAttachment::available_size(window, cx);
         let width = available.width.min(px(360.));
         let height = nav.entries.iter().map(|e| ROW + if e.heading { HEADING } else { 0. }).sum::<f32>();
         let height = px(height.clamp(48., 392.)).min((available.height - px(122.)).max(px(36.)));
