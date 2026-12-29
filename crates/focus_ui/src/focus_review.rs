@@ -234,7 +234,7 @@ impl FocusReview {
                 desktop_common::logging::log_error("focus_ui", format!("failed to save the focus session: {error:#}"));
                 strings.focus_save_failed
             })?;
-            focus.auto_checkin_habit(habit, value, cx);
+            focus.auto_checkin_habit(habit, value, Local::now().date_naive(), cx);
             focus.running = None;
             focus.continuation = None;
             focus.cycle.reset();

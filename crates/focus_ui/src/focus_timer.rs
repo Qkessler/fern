@@ -1,6 +1,8 @@
 //! The Pomodoro countdown, as plain state over millisecond timestamps so it can be tested.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusTimer {
     pub length_ms: i64,
     pub started_at: i64,
@@ -87,7 +89,7 @@ impl FocusTimer {
 const STOPWATCH_LENGTH: i64 = i64::MAX / 4;
 
 /// The break after a finished Pomodoro.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BreakKind {
     Short,
     Long,
@@ -95,7 +97,7 @@ pub enum BreakKind {
 
 /// FocusConfig's runtime counter, independent of saved records and calendar dates.
 /// StartFocus/GetRelaxMinutes/Reset: RVAs 0x000c8fb0/0x000c9134/0x000c92e0.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusCycle {
     count: usize,
     last_completed_at: Option<i64>,

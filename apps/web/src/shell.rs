@@ -99,6 +99,7 @@ impl WebShell {
         let shell = cx.new(|cx| {
             let shell = AppShell::new(store.clone(), &preferences, Rc::new(Browser), window, cx);
             reminders::start(store, cx);
+            shell.focus.update(cx, |focus, cx| focus.run_in_page(cx));
             shell
         });
         cx.subscribe_in(&shell, window, |this, _, event, window, cx| match event {

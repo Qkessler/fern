@@ -99,14 +99,14 @@ impl FocusView {
         );
     }
 
-    pub(super) fn auto_checkin_habit(&self, habit_id: Option<Id>, elapsed_ms: i64, cx: &mut Context<Self>) {
+    pub(super) fn auto_checkin_habit(&self, habit_id: Option<Id>, elapsed_ms: i64, day: NaiveDate, cx: &mut Context<Self>) {
         let Some(habit_id) = habit_id else { return };
         let focused_minutes = elapsed_ms as f64 / 60_000.0;
         if let Ok(habits) = self.store.habits()
             && let Some(habit) = habits.iter().find(|h| h.id == habit_id)
             && let Some(delta) = fern_core::habit::focus_checkin_delta(habit, focused_minutes)
         {
-            if let Err(err) = self.store.add_checkin_amount(habit_id, Local::now().date_naive(), delta) {
+            if let Err(err) = self.store.add_checkin_amount(habit_id, day, delta) {
                 desktop_common::logging::log_error("focus_ui", format!("failed to auto check in habit from focus: {err:#}"));
             } else {
                 desktop_common::data_version::data_changed_scoped(
@@ -130,7 +130,7 @@ impl FocusView {
         cx.notify();
     }
 
-    fn start_timer(&mut self, task: Option<FocusTarget>, on_break: Option<BreakKind>, timer: FocusTimer, cx: &mut Context<Self>) {
+    pub(super) fn start_timer(&mut self, task: Option<FocusTarget>, on_break: Option<BreakKind>, timer: FocusTimer, cx: &mut Context<Self>) {
         if on_break.is_none() {
             self.cycle.start(timer.started_at, timer.is_stopwatch(), self.interval());
         }
@@ -156,32 +156,50 @@ impl FocusView {
         }
         let now = now_ms();
         if self.stop_at_stopwatch_limit(now, cx) { return; }
-        if self.running.as_ref().is_some_and(|r| !r.timer.is_paused() && r.timer.finished(now)) {
-            let continuation = self.running.as_ref().filter(|r| r.on_break.is_none())
-                .map(|r| (r.task.clone(), r.timer.length_ms));
-            self.finish_at(now, true, cx);
-            if self.running.is_some() { return; }
+        let mut completed = false;
+        while let Some(at) = self.due_completion(now) {
+            if !self.complete_timer(at, cx) { return; }
+            completed = true;
+        }
+        if completed {
             self.last_finish = Some(cx.background_executor().now());
             desktop_common::sound::play_focus_done(cx);
-            if let Some(continuation) = continuation {
-                self.continuation = Some(continuation);
-                self.completed_in_chain += 1;
-                let kind = self.cycle.break_kind(now, self.interval());
-                let setting = if kind == BreakKind::Long { LONG_BREAK_SETTING } else { SHORT_BREAK_SETTING };
-                let length = self.minutes(setting) * 60_000;
-                let mut timer = FocusTimer::start(now, length);
-                if !self.automatic("focus_auto_break") { timer.pause(now); }
-                self.start_timer(None, Some(kind), timer, cx);
-            } else if self.automatic("focus_auto_next")
-                && self.completed_in_chain < self.minutes(AUTO_COUNT_SETTING) as usize
-                && let Some((task, length)) = self.continuation.take() {
-                // `start_timer` increments `self.cycle` whenever `on_break.is_none()`.
-                self.start_timer(task, None, FocusTimer::start(now, length), cx);
-            } else {
-                self.continuation = None;
-            }
         }
         cx.notify();
+    }
+
+    /// When the running timer ended, if it did. What follows starts then in a page, which the
+    /// system suspends while its user goes on, and now on a computer that slept.
+    fn due_completion(&self, now: i64) -> Option<i64> {
+        let timer = &self.running.as_ref()?.timer;
+        let due = !timer.is_paused() && timer.finished(now);
+        due.then(|| if self.in_page() { timer.completed_at() } else { now })
+    }
+
+    /// Ends the timer at `at` and starts what follows it. False when it could not be recorded.
+    fn complete_timer(&mut self, at: i64, cx: &mut Context<Self>) -> bool {
+        let continuation = self.running.as_ref().filter(|r| r.on_break.is_none())
+            .map(|r| (r.task.clone(), r.timer.length_ms));
+        self.finish_at(at, true, cx);
+        if self.running.is_some() { return false; }
+        if let Some(continuation) = continuation {
+            self.continuation = Some(continuation);
+            self.completed_in_chain += 1;
+            let kind = self.cycle.break_kind(at, self.interval());
+            let setting = if kind == BreakKind::Long { LONG_BREAK_SETTING } else { SHORT_BREAK_SETTING };
+            let length = self.minutes(setting) * 60_000;
+            let mut timer = FocusTimer::start(at, length);
+            if !self.automatic("focus_auto_break") { timer.pause(at); }
+            self.start_timer(None, Some(kind), timer, cx);
+        } else if self.automatic("focus_auto_next")
+            && self.completed_in_chain < self.minutes(AUTO_COUNT_SETTING) as usize
+            && let Some((task, length)) = self.continuation.take() {
+            // `start_timer` increments `self.cycle` whenever `on_break.is_none()`.
+            self.start_timer(task, None, FocusTimer::start(at, length), cx);
+        } else {
+            self.continuation = None;
+        }
+        true
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -312,7 +330,9 @@ impl FocusView {
                 cx.notify();
                 return;
             }
-            self.auto_checkin_habit(target.habit_id, elapsed, cx);
+            let day = chrono::DateTime::from_timestamp_millis(now)
+                .map_or_else(|| Local::now().date_naive(), |at| at.with_timezone(&Local).date_naive());
+            self.auto_checkin_habit(target.habit_id, elapsed, day, cx);
         }
         if running.on_break.is_none() {
             if completed && !running.timer.is_stopwatch() { self.cycle.complete(running.timer.completed_at()); }

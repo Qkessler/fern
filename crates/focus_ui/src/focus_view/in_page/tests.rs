@@ -1,0 +1,140 @@
+use gpui::TestAppContext;
+
+use super::*;
+
+const MINUTE: i64 = 60_000;
+
+fn page_view(store: &Rc<Store>, cx: &mut TestAppContext) -> Entity<FocusView> {
+    let store = store.clone();
+    let view = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut view = FocusView::new(store, cx);
+            view.run_in_page(cx);
+            view
+        })
+    });
+    cx.run_until_parked();
+    view
+}
+
+/// Moves everything the running timer knows into the past, as if the page had been suspended.
+fn suspend_for(minutes: i64, view: &Entity<FocusView>, cx: &mut TestAppContext) {
+    view.update(cx, |view, cx| {
+        let timer = &mut view.running.as_mut().unwrap().timer;
+        timer.started_at -= minutes * MINUTE;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn automatic_store() -> Rc<Store> {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    for (key, value) in [("focus_auto_break", "1"), ("focus_auto_next", "1"), ("focus_auto_count", "2")] {
+        store.set_setting(key, value).unwrap();
+    }
+    store
+}
+
+#[gpui::test]
+fn a_timer_goes_on_after_the_page_was_discarded(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let task = store.add_task("Deep work").unwrap();
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| view.start(Some((task.id, task.title.clone())), cx));
+    suspend_for(10, &view, cx);
+    let timer = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer);
+
+    let reopened = page_view(&store, cx);
+    reopened.read_with(cx, |view, _| {
+        let running = view.running.as_ref().unwrap();
+        assert_eq!(running.timer, timer);
+        assert_eq!(running.task.as_ref().unwrap().task_id, Some(task.id));
+    });
+}
+
+#[gpui::test]
+fn a_paused_timer_stays_paused_and_an_ended_one_stays_gone(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| {
+        view.start_mode(true, cx);
+        view.toggle_pause(cx);
+    });
+    cx.run_until_parked();
+    let reopened = page_view(&store, cx);
+    reopened.read_with(cx, |view, _| {
+        let timer = view.running.as_ref().unwrap().timer;
+        assert!(timer.is_paused() && timer.is_stopwatch());
+    });
+
+    reopened.update(cx, |view, cx| view.finish(cx));
+    cx.run_until_parked();
+    page_view(&store, cx).read_with(cx, |view, _| assert!(view.running.is_none()));
+}
+
+#[gpui::test]
+fn a_pomodoro_that_ended_while_the_page_was_gone_is_recorded_once_at_its_time(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| view.start(None, cx));
+    suspend_for(90, &view, cx);
+    let started = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer.started_at);
+
+    for _ in 0..2 {
+        page_view(&store, cx).read_with(cx, |view, _| {
+            let running = view.running.as_ref().unwrap();
+            assert_eq!(running.on_break, Some(BreakKind::Short));
+            assert!(running.timer.is_paused());
+        });
+        let sessions = store.focus_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!((sessions[0].started_at, sessions[0].ended_at), (started, started + 25 * MINUTE));
+    }
+}
+
+#[gpui::test]
+fn breaks_and_pomodoros_keep_their_schedule_through_a_suspension(cx: &mut TestAppContext) {
+    let store = automatic_store();
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| view.start(None, cx));
+    suspend_for(40, &view, cx);
+    let started = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer.started_at);
+    view.update(cx, |view, cx| view.tick(cx));
+    view.read_with(cx, |view, _| {
+        let running = view.running.as_ref().unwrap();
+        assert_eq!(running.on_break, None);
+        assert_eq!(running.timer.started_at, started + 30 * MINUTE);
+    });
+    assert_eq!(store.focus_sessions().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn a_long_suspension_ends_the_chain_where_it_would_have_ended(cx: &mut TestAppContext) {
+    let store = automatic_store();
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| view.start(None, cx));
+    suspend_for(24 * 60, &view, cx);
+    let started = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer.started_at);
+    view.update(cx, |view, cx| view.tick(cx));
+    view.read_with(cx, |view, _| assert!(view.running.is_none()));
+    let mut starts: Vec<_> = store.focus_sessions().unwrap().iter().map(|session| session.started_at).collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [started, started + 30 * MINUTE]);
+}
+
+#[gpui::test]
+fn a_desktop_that_slept_starts_the_break_when_it_wakes(cx: &mut TestAppContext) {
+    let store = automatic_store();
+    let view = cx.update(|cx| cx.new(|cx| FocusView::new(store.clone(), cx)));
+    view.update(cx, |view, cx| view.start(None, cx));
+    suspend_for(24 * 60, &view, cx);
+    let woke = now_ms();
+    view.update(cx, |view, cx| view.tick(cx));
+    view.read_with(cx, |view, _| {
+        let running = view.running.as_ref().unwrap();
+        assert_eq!(running.on_break, Some(BreakKind::Short));
+        assert!(running.timer.started_at >= woke);
+    });
+    assert_eq!(store.focus_sessions().unwrap().len(), 1);
+    assert_eq!(store.setting(RUNNING_SETTING).unwrap(), None);
+}

@@ -23,6 +23,7 @@ mod focus_controls;
 #[path = "focus_review.rs"]
 mod focus_review;
 pub(crate) mod dial;
+mod in_page;
 mod modals;
 mod picker;
 mod stats;
@@ -126,7 +127,7 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct FocusTarget {
     pub(super) task_id: Option<Id>,
     pub(super) habit_id: Option<Id>,
@@ -214,6 +215,8 @@ pub struct FocusView {
     stats_data: StatsData,
     stats_data_dirty: bool,
     running: Option<Running>,
+    /// Set for a view in a browser's page.
+    page: Option<in_page::Page>,
     dial: Entity<dial::Dial>,
     last_finish: Option<ui::motion::Instant>,
     finish_prompt: bool,
@@ -321,6 +324,7 @@ impl FocusView {
             stats_data: StatsData::default(),
             stats_data_dirty: true,
             running: None,
+            page: None,
             dial: cx.new(|_| dial::Dial::default()),
             last_finish: None,
             finish_prompt: false,
