@@ -1541,7 +1541,7 @@ impl Render for SearchModal {
                 el.child(desktop_common::task_snapshot::retry_banner(error, Self::retry_read, cx))
             })
             .child(results_body)
-            .child({
+            .when(!ui::InputMode::of(cx).is_touch(), |el| {
                 let kbd = |text: &'static str| {
                     div()
                         .px_1p5()
@@ -1553,18 +1553,20 @@ impl Render for SearchModal {
                         .text_color(theme.colors().text_muted)
                         .child(text)
                 };
-                v_flex()
-                    .gap_2()
-                    .child(Divider::horizontal())
-                    .child(
-                        h_flex()
-                            .px_1()
-                            .gap_3()
-                            .items_center()
-                            .child(h_flex().gap_1().child(kbd("↑↓")).child(kbd("Enter")))
-                            .child(div().flex_1())
-                            .child(kbd("Esc")),
-                    )
+                el.child(
+                    v_flex()
+                        .gap_2()
+                        .child(Divider::horizontal())
+                        .child(
+                            h_flex()
+                                .px_1()
+                                .gap_3()
+                                .items_center()
+                                .child(h_flex().gap_1().child(kbd("↑↓")).child(kbd("Enter")))
+                                .child(div().flex_1())
+                                .child(kbd("Esc")),
+                        ),
+                )
             });
         ui::motion::offset(panel, 0., -5. * (1. - entrance))
     }
