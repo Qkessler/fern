@@ -626,6 +626,26 @@ fn going_back_leads_from_a_section_without_a_tab_to_more(cx: &mut gpui::TestAppC
 
 #[cfg(not(windows))]
 #[gpui::test]
+fn going_back_leads_from_a_day_to_the_week_it_was_opened_from(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    tap("bottom-tab-section-calendar", cx);
+    tap("calendar-mode-button", cx);
+    tap("calendar-mode-week", cx);
+    let today = chrono::Local::now().date_naive();
+    let heading: &'static str = Box::leak(format!("calendar-day-header-{today}").into_boxed_str());
+    let strip: &'static str = Box::leak(format!("calendar-strip-{today}").into_boxed_str());
+    tap(heading, cx);
+    assert!(cx.debug_bounds(strip).is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds(strip).is_none());
+    assert!(cx.debug_bounds(heading).is_some());
+    swipe_back(cx);
+    assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Calendar);
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
 fn going_back_from_more_leaves_the_task_under_it_open_and_keys_working(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let task = store.add_task("Call bank").unwrap().id;
