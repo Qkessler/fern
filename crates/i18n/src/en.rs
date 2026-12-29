@@ -1009,6 +1009,8 @@ pub static EN: Strings = Strings {
     matrix_reset_manual_order: "Reset Manual Order",
     matrix_already_in_quadrant: "Task already exists in this quadrant",
     matrix_drop_unsupported: "This operation is not currently supported",
+    matrix_moved: "Moved to {destination}.",
+    matrix_swap_with: "Swap places with",
     matrix_kind_label: "Type",
     matrix_kinds: ["All", "Task", "Note"],
     matrix_invalid_name: "Name cannot start with #",

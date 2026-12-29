@@ -1016,6 +1016,8 @@ pub static RU: Strings = Strings {
     matrix_reset_manual_order: "Сбросить ручной порядок",
     matrix_already_in_quadrant: "Задача уже в этом квадранте",
     matrix_drop_unsupported: "Эта операция сейчас не поддерживается",
+    matrix_moved: "Перемещено в «{destination}».",
+    matrix_swap_with: "Поменять местами с",
     matrix_kind_label: "Тип",
     matrix_kinds: ["Все", "Задачи", "Заметки"],
     matrix_invalid_name: "Название не может начинаться с #",

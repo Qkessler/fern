@@ -1009,6 +1009,8 @@ pub const FR: Strings = Strings {
     matrix_reset_manual_order: "Réinitialiser l'ordre manuel",
     matrix_already_in_quadrant: "La tâche figure déjà dans ce quadrant",
     matrix_drop_unsupported: "Cette opération n'est pas prise en charge actuellement",
+    matrix_moved: "Déplacée vers « {destination} ».",
+    matrix_swap_with: "Échanger la place avec",
     matrix_kind_label: "Type",
     matrix_kinds: ["Tout", "Tâche", "Note"],
     matrix_invalid_name: "Le nom ne peut pas commencer par #",

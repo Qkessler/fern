@@ -1183,6 +1183,9 @@ pub struct Strings {
     pub matrix_reset_manual_order: &'static str,
     pub matrix_already_in_quadrant: &'static str,
     pub matrix_drop_unsupported: &'static str,
+    /// `{destination}` is a quadrant's name.
+    pub matrix_moved: &'static str,
+    pub matrix_swap_with: &'static str,
     pub matrix_kind_label: &'static str,
     pub matrix_kinds: [&'static str; 3],
     pub matrix_invalid_name: &'static str,

@@ -1009,6 +1009,8 @@ pub const PL: Strings = Strings {
     matrix_reset_manual_order: "Resetuj ręczną kolejność",
     matrix_already_in_quadrant: "To zadanie znajduje się już w tej ćwiartce",
     matrix_drop_unsupported: "Ta operacja nie jest obecnie obsługiwana",
+    matrix_moved: "Przeniesiono do „{destination}”.",
+    matrix_swap_with: "Zamień miejscami z",
     matrix_kind_label: "Typ",
     matrix_kinds: ["Wszystkie", "Zadanie", "Notatka"],
     matrix_invalid_name: "Nazwa nie może zaczynać się od #",

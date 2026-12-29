@@ -1009,6 +1009,8 @@ pub const JA: Strings = Strings {
     matrix_reset_manual_order: "手動の並び順をリセット",
     matrix_already_in_quadrant: "この象限にはすでにタスクが存在します",
     matrix_drop_unsupported: "この操作は現在サポートされていません",
+    matrix_moved: "「{destination}」に移動しました。",
+    matrix_swap_with: "位置を入れ替える",
     matrix_kind_label: "種類",
     matrix_kinds: ["すべて", "タスク", "ノート"],
     matrix_invalid_name: "名前は # で始められません",

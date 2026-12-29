@@ -1009,6 +1009,8 @@ pub const TR: Strings = Strings {
     matrix_reset_manual_order: "Elle Sıralamayı Sıfırla",
     matrix_already_in_quadrant: "Görev zaten bu bölgede bulunuyor",
     matrix_drop_unsupported: "Bu işlem şu anda desteklenmiyor",
+    matrix_moved: "“{destination}” bölümüne taşındı.",
+    matrix_swap_with: "Yer değiştir",
     matrix_kind_label: "Tür",
     matrix_kinds: ["Tümü", "Görev", "Not"],
     matrix_invalid_name: "Ad # ile başlayamaz",

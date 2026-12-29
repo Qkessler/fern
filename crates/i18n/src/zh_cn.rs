@@ -1005,6 +1005,8 @@ pub static ZH_CN: Strings = Strings {
     matrix_reset_manual_order: "重置手动排序",
     matrix_already_in_quadrant: "任务已存在于该象限",
     matrix_drop_unsupported: "当前不支持此操作",
+    matrix_moved: "已移至“{destination}”。",
+    matrix_swap_with: "交换位置",
     matrix_kind_label: "类型",
     matrix_kinds: ["全部", "任务", "笔记"],
     matrix_invalid_name: "名称不能以 # 开头",

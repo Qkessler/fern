@@ -1009,6 +1009,8 @@ pub const ES: Strings = Strings {
     matrix_reset_manual_order: "Restablecer orden manual",
     matrix_already_in_quadrant: "La tarea ya está en este cuadrante",
     matrix_drop_unsupported: "Esta operación no está soportada actualmente",
+    matrix_moved: "Movida a «{destination}».",
+    matrix_swap_with: "Intercambiar lugar con",
     matrix_kind_label: "Tipo",
     matrix_kinds: ["Todo", "Tarea", "Nota"],
     matrix_invalid_name: "El nombre no puede empezar por #",

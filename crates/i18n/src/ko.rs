@@ -1009,6 +1009,8 @@ pub const KO: Strings = Strings {
     matrix_reset_manual_order: "수동 정렬 초기화",
     matrix_already_in_quadrant: "이미 이 사분면에 있는 할 일입니다",
     matrix_drop_unsupported: "이 작업은 현재 지원되지 않습니다",
+    matrix_moved: "“{destination}”(으)로 이동했습니다.",
+    matrix_swap_with: "위치 바꾸기",
     matrix_kind_label: "유형",
     matrix_kinds: ["전체", "할 일", "메모"],
     matrix_invalid_name: "이름은 #으로 시작할 수 없습니다",

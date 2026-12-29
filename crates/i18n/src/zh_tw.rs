@@ -1005,6 +1005,8 @@ pub const ZH_TW: Strings = Strings {
     matrix_reset_manual_order: "重設手動排序",
     matrix_already_in_quadrant: "任務已存在於此象限中",
     matrix_drop_unsupported: "目前不支援此操作",
+    matrix_moved: "已移至「{destination}」。",
+    matrix_swap_with: "交換位置",
     matrix_kind_label: "類型",
     matrix_kinds: ["全部", "任務", "筆記"],
     matrix_invalid_name: "名稱不能以 # 開頭",

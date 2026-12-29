@@ -1009,6 +1009,8 @@ pub const PT_BR: Strings = Strings {
     matrix_reset_manual_order: "Redefinir Ordem Manual",
     matrix_already_in_quadrant: "A tarefa já está neste quadrante",
     matrix_drop_unsupported: "Esta operação não é suportada no momento",
+    matrix_moved: "Movida para “{destination}”.",
+    matrix_swap_with: "Trocar de lugar com",
     matrix_kind_label: "Tipo",
     matrix_kinds: ["Todos", "Tarefa", "Nota"],
     matrix_invalid_name: "O nome não pode começar com #",

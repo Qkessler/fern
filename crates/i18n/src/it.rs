@@ -1009,6 +1009,8 @@ pub const IT: Strings = Strings {
     matrix_reset_manual_order: "Reimposta ordine manuale",
     matrix_already_in_quadrant: "L'attività è già presente in questo quadrante",
     matrix_drop_unsupported: "Questa operazione non è attualmente supportata",
+    matrix_moved: "Spostata in “{destination}”.",
+    matrix_swap_with: "Scambia di posto con",
     matrix_kind_label: "Tipo",
     matrix_kinds: ["Tutte", "Attività", "Nota"],
     matrix_invalid_name: "Il nome non può iniziare con #",

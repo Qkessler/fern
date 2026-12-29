@@ -1009,6 +1009,8 @@ pub const DE: Strings = Strings {
     matrix_reset_manual_order: "Manuelle Sortierung zurücksetzen",
     matrix_already_in_quadrant: "Aufgabe befindet sich bereits in diesem Quadranten",
     matrix_drop_unsupported: "Dieser Vorgang wird derzeit nicht unterstützt",
+    matrix_moved: "Verschoben nach „{destination}“.",
+    matrix_swap_with: "Platz tauschen mit",
     matrix_kind_label: "Typ",
     matrix_kinds: ["Alle", "Aufgabe", "Notiz"],
     matrix_invalid_name: "Name darf nicht mit # beginnen",
