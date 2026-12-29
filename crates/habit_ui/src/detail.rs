@@ -176,7 +176,7 @@ impl HabitView {
                         let mark = self
                             .checkin_mark(habit, date, px(26.), cx)
                             .id(SharedString::from(format!("detail-checkin-{date}")))
-                            .when(!touch, |el| el.tooltip(ui::Tooltip::text(day_tip)));
+                            .when(!touch && self.day_menu.is_none(), |el| el.tooltip(ui::Tooltip::text(day_tip)));
                         let day = v_flex()
                             .id(SharedString::from(format!("detail-day-{date}")))
                             .test_id(move || format!("detail-day-{date}"))
