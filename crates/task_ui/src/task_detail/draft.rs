@@ -202,6 +202,11 @@ impl TaskDetail {
         cx.notify();
     }
 
+    /// Starts the draft at `time`, unless a time typed in the title says otherwise.
+    pub fn set_draft_time(&mut self, time: NaiveTime, cx: &mut Context<Self>) {
+        self.edit_draft(cx, |task, _| task.due_time = Some(time));
+    }
+
     pub(super) fn due_preview(&self, task: &Task, today: NaiveDate) -> DueDraft {
         match &self.session.draft {
             Some(draft) => draft.due(task, &draft.parsed_title, today),
