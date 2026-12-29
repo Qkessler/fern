@@ -4,19 +4,19 @@ use std::rc::Rc;
 
 use desktop_common::user_themes;
 use fern_core::{Store, ThemeMode};
-use gpui::{Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
 use theme::ActiveTheme as _;
 use todo_ui::TodoView;
 
 pub struct WebShell {
     store: Rc<Store>,
-    tasks: Entity<TodoView>,
+    /// Waits for the window's first size: until then it is 0 wide, which looks like a phone.
+    tasks: Option<Entity<TodoView>>,
 }
 
 impl WebShell {
     pub fn new(store: Rc<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let tasks = gpui::AppContext::new(cx, |cx| TodoView::new(store.clone(), window, cx));
-        let shell = Self { store, tasks };
+        let shell = Self { store, tasks: None };
         shell.apply_theme(window, cx);
         cx.observe_window_appearance(window, |shell, window, cx| {
             if shell.store.preferences().unwrap_or_default().theme.mode == ThemeMode::System {
@@ -27,6 +27,13 @@ impl WebShell {
         shell
     }
 
+    fn mount_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks.is_none() && window.viewport_size().width > px(0.) {
+            let store = self.store.clone();
+            self.tasks = Some(cx.new(|cx| TodoView::new(store, window, cx)));
+        }
+    }
+
     fn apply_theme(&self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.store.preferences().unwrap_or_default().theme;
         user_themes::apply_theme(&selection, window, cx);
@@ -34,15 +41,16 @@ impl WebShell {
 }
 
 impl Render for WebShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "test-hooks")]
         ui::painted::begin_frame();
+        self.mount_tasks(window, cx);
         let theme = cx.theme();
         div()
             .size_full()
             .flex()
             .bg(theme.colors().background)
             .text_color(theme.colors().text)
-            .child(self.tasks.clone())
+            .children(self.tasks.clone())
     }
 }

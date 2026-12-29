@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const DONE = "Buy oat milk";
 const OPEN = "Water the plants";
 
-// The task list is off screen on a phone until the Tasks view has a compact layout.
+// A phone adds tasks from a sheet, which needs its own steps.
 export const sizes = ["tablet", "desktop"];
 
 export async function run({ fern, screenshot }) {
