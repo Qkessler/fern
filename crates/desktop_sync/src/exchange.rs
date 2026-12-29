@@ -5,7 +5,7 @@ use std::future::Future;
 
 use anyhow::{Result, ensure};
 use fern_core::Store;
-use fern_core::e2ee::E2eeKey;
+use fern_core::e2ee::{E2eeError, E2eeKey, is_encrypted_row};
 use fern_core::sync::{DEFAULT_SYNC_BATCH_BYTES, SyncOutcome, parse_sync_answer_changes};
 use serde_json::Value;
 
@@ -162,6 +162,48 @@ pub async fn run_sync_exchange_async<Transport: SyncTransport>(
     anyhow::bail!("sync still has outgoing changes after {MAX_PUSH_BATCHES} batches")
 }
 
+/// Whether the server accepts the token, and `key` opens what is stored there. Sends no changes.
+///
+/// An exchange sends before it receives, so with a mistyped passphrase it would leave rows on the
+/// server that no other device can read. Ask this before saving a new passphrase.
+pub async fn check_connection<Transport: SyncTransport>(
+    store: &Store,
+    key: Option<&E2eeKey>,
+    transport: &mut Transport,
+) -> Result<()> {
+    let mut since = 0;
+    let mut rows = PAGE_ROWS;
+    for _ in 0..MAX_PULL_PAGES {
+        let request = store.sync_pull_request(Some(since), Some(rows))?;
+        let answer = match transport.post(&request.body).await {
+            Err(error) if rows > 1 && Transport::answer_too_large(&error) => {
+                rows /= 2;
+                continue;
+            }
+            result => result?,
+        };
+        let (changes, _, next, more) = parse_sync_answer_changes(&answer)?;
+        // Deletions carry no row, so they say nothing about the key.
+        if let Some((change, row)) = changes.iter().find_map(|change| Some((change, change.row.as_ref()?))) {
+            match (key, is_encrypted_row(row)) {
+                (Some(key), true) => drop(key.decrypt_row(&change.entity, &change.key, row)?),
+                (None, true) => return Err(E2eeError::PassphraseRequired.into()),
+                (Some(_), false) => {
+                    return Err(E2eeError::Malformed("the server's data is not encrypted".into()).into());
+                }
+                (None, false) => {}
+            }
+            return Ok(());
+        }
+        if !more {
+            return Ok(());
+        }
+        ensure!(next > since, "sync server returned an invalid page position ({since} -> {next})");
+        since = next;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +213,47 @@ mod tests {
     use futures::channel::{mpsc, oneshot};
     use futures::executor::block_on;
     use serde_json::json;
+
+    #[test]
+    fn a_connection_check_judges_the_passphrase_and_sends_nothing() -> Result<()> {
+        let right = E2eeKey::from_raw_bytes([7; 32]);
+        let wrong = E2eeKey::from_raw_bytes([8; 32]);
+        let check = |server: &mut Server, key: Option<&E2eeKey>| {
+            let store = Store::open_in_memory()?;
+            store.add_task("Local only")?;
+            let mut transport = BlockingTransport(|body: &Value| {
+                assert_eq!(body["changes"], json!([]));
+                server.sync(body)
+            });
+            let answer = block_on(check_connection(&store, key, &mut transport));
+            assert!(store.has_unsent_changes()?);
+            answer
+        };
+        let e2ee = |answer: Result<()>| answer.unwrap_err().downcast::<E2eeError>().unwrap();
+
+        let mut empty = Server::open_in_memory()?;
+        check(&mut empty, None)?;
+        check(&mut empty, Some(&right))?;
+
+        // A page of deletions comes first, so the check has to look further.
+        let source = Store::open_in_memory()?;
+        for index in 0..PAGE_ROWS + 1 {
+            let task = source.add_task(&format!("Gone {index}"))?;
+            source.purge_task(task.id)?;
+        }
+        source.add_task("Kept")?;
+        let mut encrypted = Server::open_in_memory()?;
+        encrypted.sync(&source.sync_request_with_key(Some(&right))?.body)?;
+        check(&mut encrypted, Some(&right))?;
+        assert_eq!(e2ee(check(&mut encrypted, Some(&wrong))), E2eeError::WrongPassphrase);
+        assert_eq!(e2ee(check(&mut encrypted, None)), E2eeError::PassphraseRequired);
+
+        let mut plain = Server::open_in_memory()?;
+        plain.sync(&source.sync_request()?.body)?;
+        check(&mut plain, None)?;
+        assert!(matches!(e2ee(check(&mut plain, Some(&right))), E2eeError::Malformed(_)));
+        Ok(())
+    }
 
     #[test]
     fn encrypted_pull_over_http_keeps_dependencies_across_pages() -> Result<()> {
@@ -409,6 +492,49 @@ mod tests {
             assert!(store.has_unsent_changes()?);
             assert_eq!(store.sync_seen_position()?, 0);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_copy_gets_its_own_later_edits_back_after_rejoining() -> Result<()> {
+        let mut server = Server::open_in_memory()?;
+        let mut sync = |store: &Store| {
+            run_sync_exchange(store, SyncPeer::SelfHosted, None, |body| server.sync(body), |_| true)
+        };
+        let store = Store::open_in_memory()?;
+        let task = store.add_task("Draft")?;
+        store.set_notes(task.id, "First")?;
+        sync(&store)?;
+        let older = store.to_bytes()?;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.set_notes(task.id, "Second")?;
+        store.add_task("Later")?;
+        sync(&store)?;
+
+        let recovered = Store::open_from_bytes(&older)?;
+        sync(&recovered)?;
+        assert_eq!(recovered.tasks()?.len(), 1, "the server keeps a device's own edits back");
+        recovered.rejoin_sync()?;
+        sync(&recovered)?;
+        assert_eq!(recovered.tasks()?.len(), 2);
+        assert_eq!(recovered.task(task.id)?.unwrap().notes, "Second", "no conflict is made up");
+        assert!(!recovered.has_unsent_changes()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_check_asks_for_fewer_rows_when_the_answer_is_too_large() -> Result<()> {
+        let mut limits = Vec::new();
+        let mut transport = BlockingTransport(|body: &Value| {
+            limits.push(body["limit"].as_u64().unwrap());
+            if limits.len() < 3 {
+                return Err(ureq::Error::BodyExceedsLimit(1024).into());
+            }
+            Ok(json!({"position": 5, "changes": []}))
+        });
+        block_on(check_connection(&Store::open_in_memory()?, None, &mut transport))?;
+        let first = PAGE_ROWS as u64;
+        assert_eq!(limits, [first, first / 2, first / 4]);
         Ok(())
     }
 
