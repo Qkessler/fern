@@ -65,7 +65,7 @@ if ! $hooks; then
     -o "$staging/optimized.wasm" "$staging/app/fern_web_bg.wasm"
   mv "$staging/optimized.wasm" "$staging/app/fern_web_bg.wasm"
 fi
-cp apps/web/page/*.js apps/web/page/*.css "$staging/app/"
+cp apps/web/page/*.js apps/web/page/*.css apps/web/page/*.webmanifest assets/icon/web/*.png "$staging/app/"
 cp assets/icon/icon-256.png "$staging/app/icon.png"
 
 sha256() {

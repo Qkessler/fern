@@ -14,6 +14,13 @@ sed 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' "$src" > "$tmp/full.s
 rsvg-convert -w 256 -h 256 "$tmp/full.svg" -o "$out/icon-256.png"
 cp "$tmp/full.svg" assets/linux/fern.svg
 
+# The web app's icons fill the square: phones cut their own corners.
+mkdir -p "$out/web"
+sed 's/ rx="185"//' "$tmp/full.svg" > "$tmp/square.svg"
+for icon in apple-touch-icon:180 icon-192:192 icon-512:512; do
+    rsvg-convert -w "${icon#*:}" -h "${icon#*:}" "$tmp/square.svg" -o "$out/web/${icon%:*}.png"
+done
+
 # Windows .ico with PNG-compressed entries.
 for size in 16 24 32 48 64 128 256; do
     rsvg-convert -w "$size" -h "$size" "$tmp/full.svg" -o "$tmp/ico-$size.png"
