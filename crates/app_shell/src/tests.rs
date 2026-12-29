@@ -547,3 +547,97 @@ fn rail_shows_a_plugin_view_and_lets_it_move(cx: &mut gpui::TestAppContext) {
         assert_eq!(reordered[0], plugin_item);
     });
 }
+
+const PHONE: gpui::Size<Pixels> = gpui::size(px(390.), px(844.));
+
+fn phone_shell(store: Rc<Store>, cx: &mut gpui::TestAppContext) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        theme::init(cx);
+        assert!(desktop_common::keymap::load_default(&assets::Assets, cx).unwrap().is_empty());
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| shell(store, window, cx));
+    cx.simulate_resize(PHONE);
+    cx.run_until_parked();
+    (app, cx)
+}
+
+fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_phone_switches_sections_with_tabs_and_finds_the_rest_under_more(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    let section = |cx: &mut gpui::VisualTestContext| app.read_with(cx, |app, _| app.section().clone());
+    assert!(cx.debug_bounds("sidebar").is_none());
+    let tab = cx.debug_bounds("bottom-tab-tab-section-tasks").unwrap();
+    assert_eq!(tab.bottom(), PHONE.height);
+
+    click("bottom-tab-tab-section-calendar", cx);
+    assert_eq!(section(cx), Section::Calendar);
+    click("bottom-tab-tab-more", cx);
+    assert!(cx.debug_bounds("more-page").is_some());
+    click("more-section-matrix", cx);
+    assert_eq!(section(cx), Section::Matrix);
+    assert!(cx.debug_bounds("more-page").is_none());
+
+    click("bottom-tab-tab-more", cx);
+    click("more-notifications", cx);
+    assert!(cx.debug_bounds("bottom-sheet").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |app, _| !app.notices_open()));
+    assert!(cx.debug_bounds("more-page").is_some());
+    click("bottom-tab-tab-section-tasks", cx);
+    assert!(cx.debug_bounds("more-page").is_none());
+}
+
+#[gpui::test]
+fn tabs_give_way_to_the_sidebar_in_a_wider_window(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (_, cx) = phone_shell(store, cx);
+    for width in [820., 1280.] {
+        cx.simulate_resize(gpui::size(px(width), px(800.)));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("sidebar").unwrap().bottom(), px(800.));
+        assert!(cx.debug_bounds("bottom-tab-tab-more").is_none());
+    }
+}
+
+#[gpui::test]
+fn a_banner_lies_between_the_section_and_the_tabs(cx: &mut gpui::TestAppContext) {
+    struct Banner;
+    impl Render for Banner {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().h(px(44.)).debug_selector(|| "banner".to_owned())
+        }
+    }
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    app.update(cx, |app, cx| {
+        let banner = cx.new(|_| Banner).into();
+        app.set_banner(Some(banner), cx);
+    });
+    cx.run_until_parked();
+    let banner = cx.debug_bounds("banner").unwrap();
+    assert_eq!(banner.bottom(), cx.debug_bounds("bottom-tab-tab-more").unwrap().top() - px(1.));
+    assert!(cx.debug_bounds("floating-add").unwrap().bottom() < banner.top());
+
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("banner").unwrap().bottom(), px(800.));
+}
+
+#[gpui::test]
+fn the_search_and_its_backdrop_cover_a_phone(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (_, cx) = phone_shell(store, cx);
+    click("bottom-tab-tab-more", cx);
+    click("more-search", cx);
+    assert_eq!(cx.debug_bounds("search-modal-backdrop").unwrap().size, PHONE);
+    let card = cx.debug_bounds("search-modal-card").unwrap();
+    assert_eq!((card.left(), card.right()), (px(8.), px(382.)));
+}

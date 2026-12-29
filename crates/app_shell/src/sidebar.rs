@@ -161,7 +161,7 @@ impl Section {
         }
     }
 
-    fn id(&self) -> SharedString {
+    pub(super) fn id(&self) -> SharedString {
         match self {
             Section::Tasks => "section-tasks".into(),
             Section::Calendar => "section-calendar".into(),
@@ -345,6 +345,7 @@ pub fn render(
     focus_clock: Option<(String, bool)>,
     features: fern_core::Features,
     platform: &Rc<dyn ShellPlatform>,
+    bottom_inset: Pixels,
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -359,9 +360,10 @@ pub fn render(
     let strings = i18n::t(cx);
     let active_drag = cx.has_active_drag();
     let dragging = dragging.filter(|_| active_drag);
+    let button_size = touch_size(px(36.), cx);
     let button = |id: &'static str, icon: IconName| {
         IconButton::new(id, icon)
-            .size(px(36.))
+            .size(button_size)
             .icon_size(IconSize::XLarge)
             .icon_color(colors.sidebar_icon_bottom)
             .hover_icon_color(colors.sidebar_icon_hover)
@@ -507,8 +509,8 @@ pub fn render(
         .w(px(WIDTH))
         .h_full()
         .items_center()
-        .pt(top_inset)
-        .pb_3()
+        .pt(top_inset + ui::adaptive::covered_top(window))
+        .pb(px(12.) + bottom_inset)
         .gap_1()
         .bg(colors.sidebar_background)
         .border_r_1()
@@ -654,11 +656,11 @@ pub fn render(
                 })
                 .children(bell.menu),
         )
-        .child(
+        .when(platform.has_shortcut_settings(), |rail| rail.child(
             button("help", IconName::CircleQuestionMark)
                 .tooltip(Tooltip::text(strings.shortcuts))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(desktop_common::actions::ShowShortcuts), cx)),
-        )
+        ))
         .into_any_element()
 }
 

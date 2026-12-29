@@ -216,14 +216,14 @@ impl AppShell {
                     .child(Label::new(strings.statistics))
                     .on_click(cx.listener(|this, _, window, cx| this.open_statistics(window, cx))),
             )
-            .child(
+            .when(self.platform.has_shortcut_settings(), |menu| menu.child(
                 ListItem::new("account-shortcuts")
                     .start_slot(Icon::new(IconName::Keyboard).color(Color::Icon))
                     .child(Label::new(strings.shortcuts))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_settings(Some(Page::Shortcuts), cx);
                     })),
-            )
+            ))
             .when(!window_commands.is_empty(), |menu| menu.child(div().my_1().child(Divider::horizontal())))
             .children(window_commands.into_iter().map(|command| {
                 let run = command.run;
@@ -307,9 +307,8 @@ pub fn cloud_needs_sign_in(cx: &App) -> bool {
         .is_some_and(|g| g.0.signed_in && g.0.realtime == RealtimeStatus::SessionExpired)
 }
 
-/// The sync button's tooltip: "Sync" (or "Fern Cloud (E2EE)") and how the last sync went.
-pub(super) fn sync_tooltip(status: &SyncStatus, strings: &'static i18n::Strings, cx: &App) -> String {
-    let status = match status {
+pub(super) fn sync_state(status: &SyncStatus, strings: &'static i18n::Strings, cx: &App) -> String {
+    match status {
         SyncStatus::Off => strings.sync_never.to_owned(),
         SyncStatus::Running => strings.sync_running.to_owned(),
         SyncStatus::Done(at) => strings
@@ -318,7 +317,12 @@ pub(super) fn sync_tooltip(status: &SyncStatus, strings: &'static i18n::Strings,
         SyncStatus::Failed(error) => {
             strings.sync_failed.replace("{error}", error)
         }
-    };
+    }
+}
+
+/// The sync button's tooltip: "Sync" (or "Fern Cloud (E2EE)") and how the last sync went.
+pub(super) fn sync_tooltip(status: &SyncStatus, strings: &'static i18n::Strings, cx: &App) -> String {
+    let status = sync_state(status, strings, cx);
     if let Some(cloud) = cx
         .try_global::<LiveCloudSnapshot>()
         .map(|g| &g.0)

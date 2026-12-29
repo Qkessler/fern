@@ -215,7 +215,7 @@ impl AppShell {
                 .id("active-reminder-alerts")
                 .debug_selector(|| "active-reminder-alerts".to_owned())
                 .absolute()
-                .top(title_bar_height(window, cx) + px(12.))
+                .top(title_bar_height(window, cx) + ui::adaptive::covered_top(window) + px(12.))
                 .right(px(16.))
                 .w(px(320.))
                 .gap_2()

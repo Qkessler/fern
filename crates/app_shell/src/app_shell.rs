@@ -19,7 +19,7 @@ use desktop_common::touch;
 use fern_core::{RailItemId, Store};
 use fern_i18n as i18n;
 use focus_ui::FocusView;
-use gpui::{AnyView, EventEmitter, Focusable as _};
+use gpui::{AnyView, Edges, EventEmitter, Focusable as _};
 use habit_ui::HabitView;
 use horizons_ui::{HorizonsEvent, HorizonsView};
 use life_clock_ui::{LifeClockEvent, LifeClockPaletteMode, LifeClockView};
@@ -28,10 +28,11 @@ use settings_ui::Page;
 use task_ui::search_modal::{SearchEvent, SearchModal};
 use todo_ui::TodoView;
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment};
+use ui::{Placement, PopoverAttachment, WidthClass, adaptive};
 
 mod alerts;
 mod chrome;
+mod compact;
 pub mod notices;
 pub mod sidebar;
 #[cfg(test)]
@@ -51,6 +52,11 @@ pub trait ShellPlatform {
     }
 
     fn minimize(&self, _: &mut Window, _: &mut App) {}
+
+    /// Whether Settings lists the keyboard shortcuts.
+    fn has_shortcut_settings(&self) -> bool {
+        true
+    }
 
     /// What the account menu offers for the window itself.
     fn window_commands(&self, _: &Window, _: &mut App) -> Vec<WindowCommand> {
@@ -93,15 +99,28 @@ pub enum ShellEvent {
 
 impl EventEmitter<ShellEvent> for AppShell {}
 
+/// What the shell needs of a screen. A screen that arranges itself for a phone also overrides the
+/// methods with a default.
 trait WorkspaceSection {
     fn set_section_active(&self, active: bool, cx: &mut App);
     fn sync_section_external(&self, cx: &mut App);
     fn focus_section(&self, window: &mut Window, cx: &mut App);
     fn render_section(&self) -> AnyElement;
+
+    /// Tells the screen which edges the shell's own bars keep clear of the notch, the home indicator
+    /// and the keyboard. False if the screen leaves the others to the shell too.
+    fn set_shell_edges(&self, _: Edges<bool>, _: &mut App) -> bool {
+        false
+    }
+
+    /// Uncovers the pane under the current one. False when there is none.
+    fn go_back(&self, _: &mut Window, _: &mut App) -> bool {
+        false
+    }
 }
 
 macro_rules! impl_workspace_section {
-    ($($view:ty),+ $(,)?) => {
+    ($($view:ty $({ $($adaptive:item)* })?),+ $(,)?) => {
         $(
             impl WorkspaceSection for gpui::Entity<$view> {
                 fn set_section_active(&self, active: bool, cx: &mut App) {
@@ -119,13 +138,24 @@ macro_rules! impl_workspace_section {
                 fn render_section(&self) -> AnyElement {
                     self.clone().into_any_element()
                 }
+
+                $($($adaptive)*)?
             }
         )+
     };
 }
 
 impl_workspace_section!(
-    TodoView,
+    TodoView {
+        fn set_shell_edges(&self, edges: Edges<bool>, cx: &mut App) -> bool {
+            self.update(cx, |todo, cx| todo.set_shell_edges(edges, cx));
+            true
+        }
+
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |todo, cx| todo.go_back(window, cx))
+        }
+    },
     CalendarView,
     HorizonsView,
     MatrixView,
@@ -172,6 +202,15 @@ pub struct AppShell {
     update_notice: Option<Rc<ReleaseNotes>>,
     /// The Statistics page opened from the account menu, which covers the whole window.
     statistics_open: bool,
+    /// Whether a compact window shows the sections without a tab of their own instead of the section.
+    more_open: bool,
+    more_focus: gpui::FocusHandle,
+    /// Something of the host's that needs attention, above the tabs or along the bottom.
+    banner: Option<AnyView>,
+    /// The edges the section on screen was last told about.
+    shell_edges: Option<(Section, Edges<bool>)>,
+    /// Whether the shell also keeps that section clear of the edges without a bar.
+    pads_section: bool,
     /// The sidebar icon under the pointer, whose name shows beside it.
     nav_hovered: Option<Section>,
 }
@@ -356,6 +395,11 @@ impl AppShell {
             settings_open: false,
             update_notice: None,
             statistics_open: false,
+            more_open: false,
+            more_focus: cx.focus_handle(),
+            banner: None,
+            shell_edges: None,
+            pads_section: true,
             nav_hovered: None,
         };
         this.sync_active_section(cx);
@@ -393,6 +437,12 @@ impl AppShell {
     /// None when sync isn't set up.
     pub fn set_sync_status(&mut self, status: Option<SyncStatus>, cx: &mut Context<Self>) {
         self.sync = status;
+        cx.notify();
+    }
+
+    /// Shows a strip of the host's under the section, or takes it away.
+    pub fn set_banner(&mut self, banner: Option<AnyView>, cx: &mut Context<Self>) {
+        self.banner = banner;
         cx.notify();
     }
 
@@ -552,6 +602,7 @@ impl AppShell {
                 (page.unmount)(cx);
             }
         }
+        self.more_open = false;
         self.todo.update(cx, |todo, cx| todo.stop_search(cx));
         let plugin_target = match &section {
             Section::Plugin { plugin_id, view_id } => Some((plugin_id.clone(), view_id.clone())),
@@ -870,9 +921,34 @@ impl AppShell {
     }
 
     fn dismiss_transient(&mut self, _: &DismissTransient, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dismiss_any_transient(window, cx) {
+        if !self.dismiss_any_transient(window, cx) && !self.go_back(window, cx) {
             cx.propagate();
         }
+    }
+
+    fn sync_shell_edges(&mut self, edges: Edges<bool>, cx: &mut Context<Self>) {
+        let told = Some((self.section.clone(), edges));
+        if self.shell_edges != told {
+            let pads = self.builtin_section(&self.section).is_none_or(|section| !section.set_shell_edges(edges, cx));
+            self.shell_edges = told;
+            self.pads_section = pads;
+        }
+    }
+
+    /// From More to the section, or in a compact window from one of the section's panes to the one
+    /// under it.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if WidthClass::of(window) != WidthClass::Compact {
+            return false;
+        }
+        if std::mem::take(&mut self.more_open) {
+            cx.notify();
+            return true;
+        }
+        self.builtin_sections()
+            .into_iter()
+            .find_map(|(section, widget)| (section == self.section).then_some(widget))
+            .is_some_and(|widget| widget.go_back(window, cx))
     }
 
     fn minimize_window(&mut self, _: &MinimizeWindow, window: &mut Window, cx: &mut Context<Self>) {
@@ -970,7 +1046,19 @@ impl Render for AppShell {
             failed: matches!(self.sync, Some(SyncStatus::Failed(_))),
             on_click: Box::new(cx.listener(|this, _, _, cx| this.request_sync(cx))),
         });
-        let bell_panel = if self.notices_open {
+        let compact = WidthClass::of(window) == WidthClass::Compact;
+        let shows_tabs = self.shows_tabs(window);
+        let has_bar_below = shows_tabs || self.banner.is_some();
+        self.sync_shell_edges(Edges { bottom: has_bar_below, ..Default::default() }, cx);
+        let covered_top = adaptive::covered_top(window);
+        let covered_bottom = if has_bar_below { px(0.) } else { adaptive::covered_bottom(window) };
+        let pads_section = self.pads_section;
+        let keep_clear = |body: gpui::Div| {
+            if pads_section { body.pt(covered_top).pb(covered_bottom) } else { body }
+        };
+        let bell_panel = if self.notices_open && compact {
+            None
+        } else if self.notices_open {
             Some(self.render_notices(cx))
         } else if !self.settings_open && self.search.is_none() && !self.account_menu_open {
             self.render_update_notice(cx)
@@ -1000,7 +1088,7 @@ impl Render for AppShell {
             } else {
                 None
             };
-            let hide_rail = self.section == Section::LifeClock && self.life_clock_rail_hidden;
+            let hide_rail = compact || self.section == Section::LifeClock && self.life_clock_rail_hidden;
             let rail = (!hide_rail).then(|| {
                 sidebar::render(
                     &self.section,
@@ -1019,16 +1107,19 @@ impl Render for AppShell {
                     focus_clock,
                     features,
                     &self.platform,
+                    covered_bottom,
                     window,
                     cx,
                 )
             });
-            let body = if let Some(widget) = self.builtin_section(&self.section) {
-                div().flex_1().min_w_0().h_full().child(widget.render_section())
+            let body = if compact && self.more_open {
+                div().flex_1().min_w_0().h_full().child(self.render_more(window, cx))
+            } else if let Some(widget) = self.builtin_section(&self.section) {
+                div().flex_1().min_w_0().h_full().map(keep_clear).child(widget.render_section())
             } else {
                 let mut el = div().flex_1().min_w_0().h_full();
                 if let Some(view) = plugin_view {
-                    el = el.child(view);
+                    el = el.pt(covered_top).pb(covered_bottom).child(view);
                 }
                 el
             };
@@ -1037,7 +1128,20 @@ impl Render for AppShell {
             None
         };
 
-        let content = h_flex()
+        let sections = h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_start()
+            .when(self.statistics_open, |el| {
+                el.child(div().size_full().pt(covered_top).pb(covered_bottom).child(self.focus.clone()))
+            })
+            .when_some(main_panel, |el, (rail, body)| el.children(rail).child(body));
+        let banner = self.banner.clone().map(|banner| {
+            let home_indicator = if shows_tabs { px(0.) } else { adaptive::covered_bottom(window) };
+            div().flex_none().w_full().pb(home_indicator).child(banner)
+        });
+        let content = v_flex()
             .relative()
             .flex_1()
             .min_h_0()
@@ -1049,7 +1153,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &SyncNow, _, cx| this.request_sync(cx)))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| {
-                this.open_settings(Some(Page::Shortcuts), cx)
+                if this.platform.has_shortcut_settings() {
+                    this.open_settings(Some(Page::Shortcuts), cx)
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(None, cx)))
             .on_action(cx.listener(|this, _: &ShowAll, window, cx| this.show_view(fern_core::View::All, window, cx)))
@@ -1096,11 +1202,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &StartStop, window, cx| {
                 this.focus.update(cx, |focus, cx| focus.start_or_end(window, cx));
             }))
-            .items_start()
             .bg(theme.colors().background)
             .text_color(theme.colors().text)
-            .when(self.statistics_open, |el| el.child(div().size_full().child(self.focus.clone())))
-            .when_some(main_panel, |el, (rail, body)| el.children(rail).child(body))
+            .child(sections)
+            .children(banner)
+            .when(shows_tabs, |el| el.child(self.render_tabs(cx)))
+            .when(compact, |el| el.children(self.render_notices_sheet(cx)))
             .when_some(self.search.clone(), |el, search| {
                 let entry = ui::motion::ease(ui::motion::enter("search-scrim", ui::motion::FAST, window, cx));
                 let scrim_opacity = (if theme.is_dark() { 0.50 } else { 0.35 }) * (0.25 + 0.75 * entry);
@@ -1110,8 +1217,13 @@ impl Render for AppShell {
                         .debug_selector(|| "search-modal-backdrop".to_owned())
                         .absolute()
                         .inset_0()
-                        .pt(px(120.))
-                        .px_4()
+                        .map(|el| {
+                            if compact {
+                                el.pt(covered_top + px(8.)).px_2().pb(adaptive::covered_bottom(window) + px(8.))
+                            } else {
+                                el.pt(px(120.)).px_4()
+                            }
+                        })
                         .flex()
                         .items_start()
                         .justify_center()

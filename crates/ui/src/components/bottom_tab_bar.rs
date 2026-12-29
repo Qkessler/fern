@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 use theme::ActiveTheme;
 
 use crate::traits::ClickHandler;
-use crate::{Clickable, Color, Icon, IconSize, Label, LabelSize, Toggleable, adaptive};
+use crate::{Clickable, Color, Icon, IconSize, Label, LabelSize, TestId as _, Toggleable, adaptive};
 
 /// One destination in a [`BottomTabBar`].
 pub struct BottomTab {
@@ -81,7 +81,7 @@ impl RenderOnce for BottomTabBar {
                 let selector = format!("bottom-tab-{}", tab.id);
                 crate::v_flex()
                     .id(tab.id)
-                    .debug_selector(move || selector)
+                    .test_id(move || selector)
                     .role(gpui::Role::Tab)
                     .aria_label(tab.label.clone())
                     .aria_selected(tab.selected)
