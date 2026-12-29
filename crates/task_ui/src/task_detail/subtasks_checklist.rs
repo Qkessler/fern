@@ -427,7 +427,8 @@ impl TaskDetail {
                                 .hover(move |s| s.text_color(delete_hover))
                                 .cursor_pointer()
                                 .tooltip(Tooltip::text(strings.delete))
-                                .child("✕")
+                                // The only font in a browser is the bundled one, which has no ✕.
+                                .child(if cfg!(target_family = "wasm") { "×" } else { "✕" })
                                 .on_click(cx.listener(move |this, _, _, cx| this.delete_checklist_item(id, cx))),
                         )
                     })
