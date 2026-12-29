@@ -134,18 +134,22 @@ async function serveLocally() {
 await mkdir(options.screenshots, { recursive: true });
 const seed = await readSeed(options.seed);
 const site = options.url ? connectRemoteServer(options.url, options.peer) : await serveLocally();
-const browser = await chromium.launch({ channel: "chromium", args: CHROMIUM_FLAGS });
 let failures = 0;
 async function runPending(pending) {
   const testCase = pending.shift();
   if (!testCase) return;
   const started = Date.now();
+  // All pages of a browser share one process that draws. Next to a page that keeps it busy, a page that
+  // starts can wait for it for over a minute.
+  const browser = await chromium.launch({ channel: "chromium", args: CHROMIUM_FLAGS });
   try {
     await runCase(browser, site, seed, testCase);
     console.log(`ok    ${testCase.name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failures += 1;
     console.error(`FAIL  ${testCase.name}\n${error.message}`);
+  } finally {
+    await browser.close();
   }
   await runPending(pending);
 }
@@ -155,7 +159,6 @@ const [oneByOne, together] = [true, false].map((alone) => (
 ));
 await Promise.all(Array.from({ length: PARALLEL_CASES }, () => runPending(together)));
 await runPending(oneByOne);
-await browser.close();
 site.close?.();
 console.log(`${cases.length - failures} of ${cases.length} passed. Screenshots: ${options.screenshots}`);
 process.exitCode = failures ? 1 : 0;
