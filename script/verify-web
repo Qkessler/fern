@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the web app with test hooks and runs the browser scenarios in apps/web/e2e/scenarios.
-#   script/verify-web [--no-build] [--screenshots <dir>] [--url <https://...>] [filter...]
+#   script/verify-web [--no-build] [--screenshots <dir>] [--url <https://...>] [--shard <n>/<count>] [filter...]
 # A filter is part of a "scenario/size/theme" name, such as "tasks", "phone" or "tasks/desktop/dark".
 # --url tests an already published --test-hooks build instead, against its own empty fern-server. Set
 # FERN_WEB_TOKEN, FERN_WEB_ACCESS_CLIENT_ID and FERN_WEB_ACCESS_CLIENT_SECRET for it.
@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=false; shift ;;
     --url) build=false; arguments+=(--url "$2"); shift 2 ;;
-    --screenshots) arguments+=(--screenshots "$2"); shift 2 ;;
+    --screenshots|--shard) arguments+=("$1" "$2"); shift 2 ;;
     *) arguments+=("$1"); shift ;;
   esac
 done

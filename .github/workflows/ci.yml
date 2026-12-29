@@ -165,11 +165,17 @@ jobs:
           -p theme -p things_ui -p todo_ui -p ui -p fern_web
 
   web:
-    name: Web app build and browser scenarios
+    name: Web app and browser scenarios (${{ matrix.shard }}/5)
     needs: changes
     if: needs.changes.outputs.run_rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # Not 2, 3 or 6: every scenario has up to six sizes and themes, and the slow phone ones would all
+      # land on the same machines.
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     permissions:
       contents: read
     steps:
@@ -200,14 +206,15 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Build and run the browser scenarios
-        run: script/verify-web
+        run: script/verify-web --shard ${{ matrix.shard }}/5
 
       - name: Build the release version
+        if: matrix.shard == 1
         run: script/web-build
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: web-screenshots
+          name: web-screenshots-${{ matrix.shard }}
           path: target/web-e2e/screenshots
           if-no-files-found: ignore

@@ -41,8 +41,15 @@ const { values: options, positionals: filters } = parseArgs({
     server: { type: "string" },
     peer: { type: "string" },
     url: { type: "string" },
+    shard: { type: "string", default: "1/1" },
   },
 });
+
+const [shard, shards] = options.shard.split("/").map(Number);
+if (!(shard >= 1 && shard <= shards)) {
+  console.error("--shard takes <number>/<count>, such as 2/5");
+  process.exit(2);
+}
 
 /** SQLite can't open an in-memory copy of a database that is still in WAL mode. */
 async function readSeed(path) {
@@ -106,9 +113,10 @@ const cases = (await loadScenarios())
     name: `${scenario.name}/${size}/${theme}`, scenario, size, theme,
   }))))
   .filter(({ scenario }) => !(options.url && scenario.localOnly))
-  .filter(({ name }) => filters.length === 0 || filters.some((filter) => name.includes(filter)));
+  .filter(({ name }) => filters.length === 0 || filters.some((filter) => name.includes(filter)))
+  .filter((_, index) => index % shards === shard - 1);
 if (cases.length === 0) {
-  console.error(`No scenario matches ${filters.join(" ")}`);
+  console.error(`No scenario matches ${[...filters, `shard ${options.shard}`].join(" ")}`);
   process.exit(2);
 }
 
