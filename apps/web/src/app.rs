@@ -7,9 +7,12 @@ use assets::Assets;
 use desktop_common::logging::{log_error, log_warn};
 use fern_core::Store;
 use fern_i18n::{CurrentLocale, Locale};
+use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext as _, WindowOptions};
 
 use crate::shell::WebShell;
+use crate::storage::Progress;
+use crate::sync::Sync;
 use crate::{page, storage};
 
 pub fn run() {
@@ -28,11 +31,28 @@ pub fn run() {
 }
 
 fn open(cx: &mut App) -> Result<()> {
-    let store = Rc::new(storage::open().context("cannot open the tasks")?);
+    let mut store = storage::open().context("cannot open the tasks")?;
+    let (save_later, commits_to_save) = unbounded();
+    let (send_later, commits_to_send) = unbounded();
+    let progress = Progress::default();
+    // The first save is for what opening the store may have migrated or created.
+    progress.note_commit();
+    let committed = progress.clone();
+    store.on_commit(move || {
+        committed.note_commit();
+        save_later.unbounded_send(()).ok();
+        send_later.unbounded_send(()).ok();
+    })?;
+    let store = Rc::new(store);
     init_globals(&store, cx)?;
+    if page::has_touch() {
+        ui::InputMode::Touch.set(cx);
+    }
+    storage::keep_saved(store.clone(), progress, commits_to_save, cx);
+    let sync = cx.new(|cx| Sync::new(store.clone(), commits_to_send, cx));
     #[cfg(feature = "test-hooks")]
-    crate::test_hooks::install(store.clone(), cx.global::<CurrentLocale>().0);
-    cx.open_window(WindowOptions::default(), |window, cx| cx.new(|cx| WebShell::new(store, window, cx)))
+    crate::test_hooks::install(store.clone(), sync.clone(), cx.to_async(), cx.global::<CurrentLocale>().0);
+    cx.open_window(WindowOptions::default(), |window, cx| cx.new(|cx| WebShell::new(store, sync, window, cx)))
         .context("cannot open the window")?;
     Ok(())
 }

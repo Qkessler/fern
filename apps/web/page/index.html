@@ -5,7 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Fern</title>
+<meta name="application-name" content="Fern">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fern">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1d">
 <link rel="icon" type="image/png" href="{{assets}}/icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="{{assets}}/apple-touch-icon.png">
+<!-- With credentials, because a login page may guard every file of the site. -->
+<link rel="manifest" href="{{assets}}/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="{{assets}}/page.css">
 <link rel="modulepreload" href="{{assets}}/fern_web.js">
 <link rel="preload" href="{{assets}}/fern_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
@@ -16,7 +25,7 @@
   <img src="{{assets}}/icon.png" alt="" width="64" height="64">
   <div id="boot-spinner"></div>
 </div>
-<div id="failure" role="alert" hidden>
+<div id="notice" role="alert" hidden>
   <h1></h1>
   <p></p>
   <button type="button"></button>

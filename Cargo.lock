@@ -1926,9 +1926,12 @@ version = "0.4.4"
 dependencies = [
  "anyhow",
  "assets",
+ "chrono",
  "desktop_common",
+ "desktop_sync",
  "fern_core",
  "fern_i18n",
+ "futures",
  "gpui",
  "gpui_platform",
  "js-sys",
@@ -1937,6 +1940,7 @@ dependencies = [
  "todo_ui",
  "ui",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

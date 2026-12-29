@@ -5,10 +5,13 @@ use std::rc::Rc;
 
 use fern_core::Store;
 use fern_i18n::Locale;
-use gpui::{Bounds, Pixels};
+use gpui::{App, AsyncApp, Bounds, Entity, Pixels};
 use js_sys::{Object, Reflect, Uint8Array};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
+
+use crate::storage::Progress;
+use crate::sync::{Sync, SyncState};
 
 /// A database set by the scenario before the page loads, in place of an empty one.
 pub fn seed() -> Option<Vec<u8>> {
@@ -16,12 +19,24 @@ pub fn seed() -> Option<Vec<u8>> {
     seed.dyn_into::<Uint8Array>().ok().map(|bytes| bytes.to_vec())
 }
 
-pub fn install(store: Rc<Store>, locale: Locale) {
+pub fn install(store: Rc<Store>, sync: Entity<Sync>, app: AsyncApp, locale: Locale) {
     let hooks = Object::new();
     expose(&hooks, "elements", || Ok(elements()));
     expose(&hooks, "locale", move || Ok(json!(locale.code())));
     expose(&hooks, "snapshot", move || snapshot(&store));
+    expose(&hooks, "status", move || app.update(|cx| Ok(status(sync.read(cx), cx))));
     set(&js_sys::global(), "__fernTest", &hooks);
+}
+
+fn status(sync: &Sync, cx: &App) -> Value {
+    let (name, problem) = match sync.state() {
+        SyncState::Off => ("off", None),
+        SyncState::Running => ("running", None),
+        SyncState::Done(_) => ("done", None),
+        SyncState::Failed(problem) => ("failed", Some(format!("{problem:?}"))),
+    };
+    let saved = cx.global::<Progress>().is_saved();
+    json!({ "sync": name, "problem": problem, "saved": saved, "unsent": sync.has_unsent_changes() })
 }
 
 fn elements() -> Value {
