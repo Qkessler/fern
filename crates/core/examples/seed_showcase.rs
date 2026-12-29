@@ -5,7 +5,7 @@
 
 use chrono::{Datelike, Duration, Local, NaiveTime};
 use fern_core::countdown::CountdownKind;
-use fern_core::{Kind, ListDraft, Priority, Recurrence, Store};
+use fern_core::{Horizon, Kind, ListDraft, Priority, Recurrence, Store};
 
 fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).expect("usage: seed_showcase <path to database>");
@@ -161,6 +161,23 @@ fn main() -> anyhow::Result<()> {
         let start = start.timestamp_millis();
         let task_id = store.tasks()?.into_iter().find(|t| t.title == title).map(|t| t.id);
         store.add_focus_session_as(task_id, title, start, start + minutes * 60_000, false)?;
+    }
+
+    // Horizons: goals without a day.
+    let this_week = Horizon::current_week(today);
+    let goals = [
+        ("Finish the onboarding guide", work.id, this_week),
+        ("Run twice before the weekend", personal.id, this_week),
+        ("Book the campsite", trip.id, Horizon::current_month(today)),
+        ("Interview three candidates for the support team", work.id, Horizon::current_month(today)),
+        ("Ship the new onboarding", work.id, Horizon::current_quarter(today)),
+        ("Run a half marathon", personal.id, Horizon::current_year(today)),
+        ("Read twenty books", reading.id, Horizon::current_year(today)),
+        ("Speak Portuguese well enough for a dinner with the neighbours", personal.id, Horizon::current_decade(today)),
+        ("See the northern lights", personal.id, Horizon::Life),
+    ];
+    for (title, list, horizon) in goals {
+        store.set_horizon(task(title, Some(list))?.id, Some(horizon))?;
     }
 
     // Countdowns.

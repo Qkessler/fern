@@ -77,6 +77,7 @@ fn snapshot(store: &Store) -> anyhow::Result<Value> {
                 "priority": task.priority,
                 "tags": task.tags,
                 "dueDate": task.due_date.map(|date| date.to_string()),
+                "horizon": task.horizon.map(|horizon| horizon.as_code()),
                 "dueTime": task.due_time.map(|time| time.to_string()),
                 "completed": task.completed_at.is_some(),
                 "deleted": task.deleted_at.is_some(),
