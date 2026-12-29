@@ -721,7 +721,11 @@ impl HabitView {
         let item = ids.remove(from);
         let to = ids.iter().position(|id| *id == target_id).unwrap_or(ids.len());
         ids.insert(to, item);
-        if let Err(err) = self.store.reorder_habit_sections(&ids) {
+        self.save_section_order(&ids, cx);
+    }
+
+    fn save_section_order(&mut self, order: &[Id], cx: &mut Context<Self>) {
+        if let Err(err) = self.store.reorder_habit_sections(order) {
             desktop_common::logging::log_error("habit_ui", format!("failed to reorder habit sections: {err:#}"));
         }
         self.notify_data_changed(cx);
@@ -1435,10 +1439,11 @@ impl Render for HabitView {
                     this.open_create_modal(HabitSection::Others, window, cx);
                 }
             }))
-            .on_drag_move::<resize::DraggedEdge>(cx.listener(move |this, event: &gpui::DragMoveEvent<resize::DraggedEdge>, _, cx| {
+            .on_drag_move::<resize::DraggedEdge>(cx.listener(move |this, event: &gpui::DragMoveEvent<resize::DraggedEdge>, window, cx| {
                 if event.drag(cx).0 == resize::Panel::Detail {
                     let width: f32 = (viewport_width - event.event.position.x).into();
-                    this.detail_width = width.clamp(MIN_DETAIL_WIDTH, MAX_DETAIL_WIDTH);
+                    let width = width.clamp(MIN_DETAIL_WIDTH, MAX_DETAIL_WIDTH);
+                    this.detail_width = panes::detail_width(width, window).into();
                     this.resizing_detail = true;
                     cx.notify();
                 }

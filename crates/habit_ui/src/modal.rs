@@ -302,7 +302,7 @@ impl HabitView {
                     this.focus_or_defer(PendingFocus::EditName, Some(window), cx);
                     cx.notify();
                 } else {
-                    this.close_edit_modal(Some(window), cx);
+                    this.leave_edit(window, cx);
                 }
             })
             .detach();
@@ -757,7 +757,7 @@ impl HabitView {
                                             .id(SharedString::from(format!("habit-rem-del-{idx}")))
                                             .test_id(move || format!("habit-rem-del-{idx}"))
                                             .when(touch, |el| {
-                                                el.h_full().w(px(40.)).flex().items_center().justify_center()
+                                                el.h_full().w(TOUCH_TARGET).flex().items_center().justify_center()
                                             })
                                             .cursor_pointer()
                                             .child(Icon::new(IconName::X).size(IconSize::XSmall).color(Color::Muted))
@@ -900,6 +900,9 @@ impl HabitView {
         let dialog = Modal::new("habit-modal")
             .width(px(470.))
             .max_height(px(640.))
+            .when(touch, |dialog| {
+                dialog.on_dismiss(cx.listener(|this, _, window, cx| this.leave_edit(window, cx)))
+            })
             .child(
                 h_flex()
                     .flex_none()

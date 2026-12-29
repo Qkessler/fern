@@ -10,7 +10,7 @@ use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n as i18n;
 
 use crate::modal::{HabitEdit, day_unit_str};
-use crate::panes::{control_label, is_touch, named_row};
+use crate::panes::{control_label, is_touch, named_row, render_done_button};
 use crate::{HABIT_EMOJI, HabitView, PendingFocus};
 
 impl HabitView {
@@ -164,7 +164,7 @@ impl HabitView {
             HabitFrequency::Interval { .. } => 2,
         };
         popover(cx)
-            .w(px(280.))
+            .w(px(if is_touch(cx) { 340. } else { 280. }))
             .p_3()
             .gap_3()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -560,6 +560,7 @@ impl HabitView {
                 Some(input) => h_flex()
                     .px_2()
                     .py_1()
+                    .gap_1()
                     .child(
                         h_flex()
                             .flex_1()
@@ -570,8 +571,9 @@ impl HabitView {
                             .border_color(theme.colors().accent)
                             .when(is_touch(cx), |el| el.text_size(px(16.)))
                             .bg(theme.colors().background)
-                            .child(input),
+                            .child(input.clone()),
                     )
+                    .children(render_done_button("gd-custom-done", &input, cx))
                     .into_any_element(),
                 None => ListItem::new("gd-custom")
                     .height(px(30.))
@@ -634,6 +636,7 @@ impl HabitView {
                     Some(input) => h_flex()
                         .px_2()
                         .py_1()
+                        .gap_1()
                         .child(
                             h_flex()
                                 .flex_1()
@@ -644,8 +647,9 @@ impl HabitView {
                                 .border_color(theme.colors().accent)
                                 .when(is_touch(cx), |el| el.text_size(px(16.)))
                                 .bg(theme.colors().background)
-                                .child(input),
+                                .child(input.clone()),
                         )
+                        .children(render_done_button("sec-new-done", &input, cx))
                         .into_any_element(),
                     None => ListItem::new("sec-add-new")
                         .height(px(30.))
@@ -731,8 +735,10 @@ impl HabitView {
                     .rounded(px(6.))
                     .border_1()
                     .border_color(theme.colors().border)
+                    .when(touch, |el| el.pr_0().text_size(px(16.)))
                     .bg(theme.colors().background)
-                    .child(edit.icon_text.clone())
+                    .child(div().flex_1().min_w_0().child(edit.icon_text.clone()))
+                    .children(render_done_button("icon-text-done", &edit.icon_text, cx))
                     .into_any_element(),
                 _ => div()
                     .flex()
