@@ -177,6 +177,7 @@ pub fn render<V: TagMenuHost>(
     ];
     let date_row = h_flex().px_1().justify_between().children(dates.into_iter().flatten().enumerate().map(|(i, (icon, tip, action))| {
         icon_button(SharedString::from(format!("task-menu-date-{i}")), icon, Color::Icon, false)
+            .test_id(|| format!("task-menu-date-{i}"))
             .tooltip(ui::Tooltip::text(tip))
             .on_click(on_click(&act, action, cx))
     }));
