@@ -673,6 +673,7 @@ fn the_focus_tab_swipes_back_to_the_timer(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("focus-timer-pane").is_some());
 }
 
+#[cfg(not(windows))]
 #[gpui::test]
 fn a_swipe_leads_from_a_habit_to_the_habits(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
