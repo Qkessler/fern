@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 const POLL_MS = 50;
 const WAIT_MS = 10_000;
 const BOOT_MS = 60_000;
+const SCREENSHOT_MS = 90_000;
 const MIN_COLORS = 16;
 
 /** Fern in one browser page. Targets are found by the ids given to `ui::TestId::test_id`. */
@@ -83,7 +84,7 @@ export class FernPage {
 
   /** Saves a screenshot. A canvas that never drew anything looks fine to every other check. */
   async screenshot(path) {
-    const image = await this.page.screenshot({ path });
+    const image = await this.page.screenshot({ path, timeout: SCREENSHOT_MS });
     const colors = await this.page.evaluate(async (encoded) => {
       const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));

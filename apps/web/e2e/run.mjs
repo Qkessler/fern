@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
@@ -15,7 +16,8 @@ const SIZES = {
   desktop: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
 };
 const THEMES = ["light", "dark"];
-const PARALLEL_CASES = 4;
+// Each case draws in software, so more of them than the processors can feed only time out.
+const PARALLEL_CASES = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
 
 // Headless Chromium draws WebGPU in software only with this exact set. Without the Vulkan flags
 // screenshots come out blank.
