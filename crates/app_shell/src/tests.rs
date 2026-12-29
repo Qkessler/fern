@@ -656,6 +656,23 @@ fn tapping_the_open_tab_returns_to_where_its_section_starts(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn the_focus_tab_swipes_back_to_the_timer(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    let tab = "bottom-tab-section-pomodoro";
+    tap(tab, cx);
+    tap("focus-open-records", cx);
+    assert!(cx.debug_bounds("focus-records-pane").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("focus-timer-pane").is_some());
+    assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Pomodoro);
+
+    tap("focus-open-timers", cx);
+    tap(tab, cx);
+    assert!(cx.debug_bounds("focus-timer-pane").is_some());
+}
+
+#[gpui::test]
 fn a_phone_switches_sections_with_tabs_and_finds_the_rest_under_more(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let (app, cx) = phone_shell(store, cx);

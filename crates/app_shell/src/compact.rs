@@ -49,7 +49,10 @@ impl AppShell {
         let in_more = self.more_open || !tabs.contains(&self.section);
         let sections = tabs.into_iter().map(|section| {
             let selected = !in_more && section == self.section;
-            BottomTab::new(section.id(), section.icon(), section.title(strings))
+            // A running timer shows where it can be found.
+            let clock = self.focus_clock.as_ref().filter(|_| section == Section::Pomodoro);
+            let label = clock.map_or(section.title(strings), |(clock, _)| clock.clone().into());
+            BottomTab::new(section.id(), section.icon(), label)
                 .toggle_state(selected)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let shown = this.builtin_section(&section).filter(|_| selected);

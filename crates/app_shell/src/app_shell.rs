@@ -169,7 +169,15 @@ impl_workspace_section!(
     CountdownView,
     LifeClockView,
     HabitView,
-    FocusView,
+    FocusView {
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |focus, cx| focus.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |focus, cx| focus.go_home(window, cx));
+        }
+    },
 );
 
 pub struct AppShell {
