@@ -162,6 +162,16 @@ impl Store {
         Ok(data.to_vec())
     }
 
+    /// Calls `notify` after every committed write, whichever method made it. It runs inside SQLite, so
+    /// it may only leave a note for later, never use the store. A second call replaces the first.
+    pub fn on_commit(&mut self, mut notify: impl FnMut() + Send + 'static) -> Result<()> {
+        self.conn.commit_hook(Some(move || {
+            notify();
+            false
+        }))?;
+        Ok(())
+    }
+
     /// Overrides the attachment folder used when purging tasks/lists unlinks orphaned files.
     pub fn with_attachments_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.attachments_dir = Some(dir.into());

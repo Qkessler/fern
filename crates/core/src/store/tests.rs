@@ -67,6 +67,38 @@ fn background_reads_cannot_create_or_upgrade_a_profile() -> Result<()> {
 }
 
 #[test]
+fn every_committed_write_is_announced_and_reads_are_not() -> Result<()> {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    let mut store = Store::open_in_memory()?;
+    let commits = Arc::new(AtomicUsize::new(0));
+    let counter = commits.clone();
+    store.on_commit(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    })?;
+    let announced = || commits.swap(0, Ordering::Relaxed);
+
+    let task = store.add_task("Milk")?;
+    assert!(announced() > 0);
+    store.set_notes(task.id, "Oat")?;
+    assert!(announced() > 0);
+    store.set_setting("locale", "de")?;
+    assert_eq!(announced(), 1);
+
+    store.tasks()?;
+    store.to_bytes()?;
+    assert_eq!(announced(), 0);
+    let failed: Result<()> = store.in_tx(|| {
+        store.set_setting("locale", "fr")?;
+        anyhow::bail!("rolled back")
+    });
+    assert!(failed.is_err());
+    assert_eq!(announced(), 0);
+    Ok(())
+}
+
+#[test]
 fn serialized_profile_round_trip_preserves_sync_identity_and_task_data() -> Result<()> {
     let store = Store::open_in_memory()?;
     let device = store.sync_device()?;
