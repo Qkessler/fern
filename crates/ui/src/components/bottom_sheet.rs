@@ -4,7 +4,7 @@ use gpui::{
 };
 use theme::ActiveTheme;
 
-use crate::{adaptive, tokens::{radius, spacing}};
+use crate::{TestId as _, adaptive, tokens::{radius, spacing}};
 
 type Dismiss = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -83,7 +83,7 @@ impl RenderOnce for BottomSheet {
         let sheet = crate::v_flex()
             .w_full()
             .occlude()
-            .debug_selector(|| "bottom-sheet".to_owned())
+            .test_id(|| "bottom-sheet".to_owned())
             .rounded_t(radius::XL)
             .bg(colors.elevated_surface_background)
             .shadow_lg()

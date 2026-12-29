@@ -198,14 +198,16 @@ impl TodoView {
             .px(px(8.))
             .gap_1()
             .child(if details {
-                IconButton::new("pane-back", IconName::ChevronLeft)
-                    .size(adaptive::TOUCH_TARGET)
-                    .aria_label(strings.back)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.go_back(window, cx);
-                    }))
+                div().flex_none().test_id(|| "pane-back".to_owned()).child(
+                    IconButton::new("pane-back", IconName::ChevronLeft)
+                        .size(adaptive::TOUCH_TARGET)
+                        .aria_label(strings.back)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.go_back(window, cx);
+                        })),
+                )
             } else {
-                self.render_lists_button(cx)
+                div().flex_none().test_id(|| "open-lists".to_owned()).child(self.render_lists_button(cx))
             })
             .child(
                 div().flex_1().min_w_0().child(
@@ -302,7 +304,7 @@ impl TodoView {
         }
         let input_focus = self.quick_add.input.focus_handle(cx);
         let content = v_flex()
-            .debug_selector(|| "add-sheet".to_owned())
+            .test_id(|| "add-sheet".to_owned())
             .px_2()
             .gap_3()
             .child(

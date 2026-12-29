@@ -287,7 +287,7 @@ pub fn render_month_grid(
         let mut cell = div()
             .id(elem_id.clone())
             .when_some(debug_prefix, |el, dbg_prefix| {
-                el.debug_selector(move || format!("{dbg_prefix}-day-{date}"))
+                el.test_id(move || format!("{dbg_prefix}-day-{date}"))
             });
 
         if let Some(h) = cell_height {

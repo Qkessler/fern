@@ -6,7 +6,7 @@ use icons::IconName;
 use theme::ActiveTheme;
 
 use crate::traits::ClickHandler;
-use crate::{Clickable, Color, Icon, IconSize};
+use crate::{Clickable, Color, Icon, IconSize, TestId as _};
 
 /// The round button for a screen's main action. The screen positions it.
 #[derive(IntoElement)]
@@ -38,7 +38,7 @@ impl RenderOnce for FloatingActionButton {
         let selector = self.id.to_string();
         div()
             .id(self.id)
-            .debug_selector(move || selector)
+            .test_id(move || selector)
             .role(gpui::Role::Button)
             .aria_label(self.label)
             .occlude()

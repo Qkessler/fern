@@ -443,7 +443,7 @@ pub fn render(
             && !matches!(drop_view, View::List(list_id) if index.archived_list_ids.contains(&list_id));
         div()
             .id(SharedString::from(format!("drop-{id}")))
-            .debug_selector(move || format!("lists-item-{selector_id}"))
+            .test_id(move || format!("lists-item-{selector_id}"))
             .when_some(middle, |row, action| {
                 row.on_mouse_down(MouseButton::Middle, move |_, window, cx| {
                     cx.stop_propagation();
@@ -581,7 +581,7 @@ pub fn render(
                 .w_full()
                 .h(px(38.))
                 .pl(px(indent_px))
-                .debug_selector(move || format!("lists-item-list-{id}"))
+                .test_id(move || format!("lists-item-list-{id}"))
                 .py(px(2.))
                 .child(
                     div()

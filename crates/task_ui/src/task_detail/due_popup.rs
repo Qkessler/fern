@@ -787,7 +787,7 @@ impl TaskDetail {
                     .gap_2()
                     .pt_1()
                     .child(button("due-clear", strings.clear, false).on_click(cx.listener(|this, _, window, cx| this.clear_due(window, cx))))
-                    .child(button("due-ok", strings.ok, true).debug_selector(|| "due-popup-ok".into())
+                    .child(button("due-ok", strings.ok, true).test_id(|| "due-popup-ok".into())
                         .on_click(cx.listener(|this, _, window, cx| this.apply_due(window, cx)))),
             )
             .into_any_element()

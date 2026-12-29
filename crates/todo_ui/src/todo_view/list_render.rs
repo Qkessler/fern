@@ -1551,7 +1551,7 @@ impl TodoView {
             .child(
                 div()
                     .flex_none()
-                    .when(cfg!(test), |el| el.debug_selector(|| "todo-header-toggle-sidebar".to_owned()))
+                    .test_id(|| "todo-header-toggle-sidebar".to_owned())
                     .child(
                         self.render_lists_button(cx).size(px(project_tabs::TOGGLE_SIZE)),
                     ),

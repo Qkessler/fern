@@ -342,7 +342,7 @@ impl TaskDetail {
                     .child(if read_only {
                         h_flex()
                             .id("due-date")
-                            .debug_selector(|| "task-detail-due-date".into())
+                            .test_id(|| "task-detail-due-date".into())
                             .min_h(first_row_height)
                             .flex_shrink(1.)
                             .min_w_0()
@@ -366,7 +366,7 @@ impl TaskDetail {
                             .into_any_element()
                     } else {
                         label_button("due-date", due.icon, due.text.clone(), due.color, button_hover)
-                            .debug_selector(|| "task-detail-due-date".into())
+                            .test_id(|| "task-detail-due-date".into())
                             .min_h(first_row_height)
                             .flex_shrink(1.)
                             .when(due.repeats, |el| {
@@ -771,7 +771,7 @@ impl TaskDetail {
                         bar.child(
                             div()
                                 .id("sticky-date")
-                                .debug_selector(|| "task-detail-due-date".into())
+                                .test_id(|| "task-detail-due-date".into())
                                 .flex()
                                 .items_center()
                                 .min_w_0()
@@ -814,7 +814,7 @@ impl TaskDetail {
                         bar.child(
                             div()
                                 .id("sticky-date")
-                                .debug_selector(|| "task-detail-due-date".into())
+                                .test_id(|| "task-detail-due-date".into())
                                 .flex()
                                 .items_center()
                                 .relative()

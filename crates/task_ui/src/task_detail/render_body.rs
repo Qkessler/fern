@@ -198,7 +198,7 @@ impl TaskDetail {
                 .into_any_element()
         } else {
             div()
-                .debug_selector(|| "task-notes-editor".to_owned())
+                .test_id(|| "task-notes-editor".to_owned())
                 .key_context("SummaryEditor")
                 .on_action(cx.listener(|this, _: &md::Bold, window, cx| {
                     this.toolbar_action(ToolbarAction::Format(Some(fern_core::markdown::Format::Bold)), window, cx)
