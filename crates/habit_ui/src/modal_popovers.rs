@@ -3,13 +3,14 @@ use fern_core::HabitFrequency;
 use fern_core::habit::{CheckinMode, GOAL_DAYS_PRESETS, HabitSection, MAX_CUSTOM_SECTIONS};
 use gpui::{Entity, Focusable as _, FontWeight};
 use ui::prelude::*;
-use ui::{Button, ButtonSize, ButtonVariant, popover};
+use ui::{Button, ButtonSize, ButtonVariant, adaptive::TOUCH_TARGET, popover};
 
 use desktop_common::text_input::{Cancelled, Mode, Submitted, TextInput};
 use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n as i18n;
 
 use crate::modal::{HabitEdit, day_unit_str};
+use crate::panes::{control_label, is_touch, named_row};
 use crate::{HABIT_EMOJI, HabitView, PendingFocus};
 
 impl HabitView {
@@ -50,8 +51,7 @@ impl HabitView {
             this.focus_or_defer(PendingFocus::EditName, Some(window), cx);
         })
         .detach();
-        self.pending_focus = None;
-        window.focus(&input.focus_handle(cx), cx);
+        self.focus_field(&input, window, cx);
         self.update_edit(cx, |e| e.goal_days_input = Some(input));
     }
 
@@ -76,8 +76,7 @@ impl HabitView {
             this.focus_or_defer(PendingFocus::EditName, Some(window), cx);
         })
         .detach();
-        self.pending_focus = None;
-        window.focus(&input.focus_handle(cx), cx);
+        self.focus_field(&input, window, cx);
         self.update_edit(cx, |e| e.new_section = Some(input));
     }
 
@@ -112,9 +111,9 @@ impl HabitView {
                         h_flex()
                             .flex_1()
                             .min_w_0()
-                            .h(px(28.))
+                            .h(touch_size(px(28.), cx))
                             .px_2()
-                            .text_size(px(13.))
+                            .text_size(px(if is_touch(cx) { 16. } else { 13. }))
                             .rounded(px(6.))
                             .border_1()
                             .border_color(theme.colors().accent)
@@ -141,7 +140,7 @@ impl HabitView {
                             .toggle_state(selected)
                             .child(
                                 Label::new(label)
-                                    .size(LabelSize::Small)
+                                    .size(control_label(cx))
                                     .color(if selected { Color::Accent } else { Color::Default }),
                             )
                             .when(selected, |el| el.end_slot(Label::new("✓").color(Color::Accent)))
@@ -150,7 +149,8 @@ impl HabitView {
                             }))
                     })),
                 )
-                .max_h(px(210.))
+                .track_scroll(&edit.reminder_scroll)
+                .max_h(if is_touch(cx) { TOUCH_TARGET * 6. } else { px(210.) })
                 .compact(),
             )
     }
@@ -177,8 +177,9 @@ impl HabitView {
                         let selected = kind == active_kind;
                         div()
                             .id(SharedString::from(format!("freq-tab-{kind}")))
+                            .test_id(move || format!("freq-tab-{kind}"))
                             .flex_1()
-                            .h(px(28.))
+                            .h(touch_size(px(28.), cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -196,7 +197,7 @@ impl HabitView {
                             }))
                             .child(
                                 Label::new(strings.habit_frequency_kinds[kind])
-                                    .size(LabelSize::XSmall)
+                                    .size(if is_touch(cx) { LabelSize::Small } else { LabelSize::XSmall })
                                     .color(if selected { Color::Accent } else { Color::Default }),
                             )
                     })),
@@ -208,7 +209,8 @@ impl HabitView {
                         let on = weekdays & (1 << day) != 0;
                         div()
                             .id(SharedString::from(format!("freq-wd-{day}")))
-                            .size(px(30.))
+                            .test_id(move || format!("freq-wd-{day}"))
+                            .size(touch_size(px(30.), cx))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -238,7 +240,8 @@ impl HabitView {
                         let selected = days == n;
                         div()
                             .id(SharedString::from(format!("freq-wk-{n}")))
-                            .size(px(32.))
+                            .test_id(move || format!("freq-wk-{n}"))
+                            .size(touch_size(px(32.), cx))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -250,7 +253,7 @@ impl HabitView {
                             }))
                             .child(
                                 Label::new(n.to_string())
-                                    .size(LabelSize::Small)
+                                    .size(control_label(cx))
                                     .color(if selected { Color::OnAccent } else { Color::Default }),
                             )
                     }))
@@ -258,7 +261,7 @@ impl HabitView {
                 HabitFrequency::Interval { days } => h_flex()
                     .justify_between()
                     .items_center()
-                    .child(Label::new(strings.habit_every_n_days.replace("{n}", &days.to_string())).size(LabelSize::Small))
+                    .child(Label::new(strings.habit_every_n_days.replace("{n}", &days.to_string())).size(control_label(cx)))
                     .child(
                         h_flex()
                             .gap_1()
@@ -301,9 +304,9 @@ impl HabitView {
         };
         let input_box = |input: Entity<TextInput>| {
             h_flex()
-                .h(px(28.))
+                .h(touch_size(px(28.), cx))
                 .px_2()
-                .text_size(px(13.))
+                .text_size(px(if is_touch(cx) { 16. } else { 13. }))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(theme.colors().border)
@@ -321,7 +324,7 @@ impl HabitView {
             .child(
                 ListItem::new("goal-opt-all")
                     .height(px(30.))
-                    .child(Label::new(strings.habit_goal_all).size(LabelSize::Small))
+                    .child(Label::new(strings.habit_goal_all).size(control_label(cx)))
                     .when(!edit.has_goal, |el| el.end_slot(Label::new("✓").color(Color::Accent)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let restore = this.edit_input_focused(|e| e.any_goal_input_focused(window, cx));
@@ -331,22 +334,23 @@ impl HabitView {
                         });
                     })),
             )
-            .child(
+            .child(named_row(
+                "goal-opt-amount",
                 ListItem::new("goal-opt-amount")
                     .height(px(30.))
-                    .child(Label::new(strings.habit_goal_amount).size(LabelSize::Small))
+                    .child(Label::new(strings.habit_goal_amount).size(control_label(cx)))
                     .when(edit.has_goal, |el| el.end_slot(Label::new("✓").color(Color::Accent)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.update_edit(cx, |e| e.has_goal = true);
                     })),
-            )
+            ))
             .when(edit.has_goal, |el| {
                 el.child(
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(input_box(edit.amount_input.clone()).w(px(72.)))
-                        .child(input_box(edit.unit.clone()).flex_1().min_w_0())
+                        .child(input_box(edit.amount_input.clone()).test_id(|| "habit-goal-amount".to_owned()).w(px(72.)))
+                        .child(input_box(edit.unit.clone()).test_id(|| "habit-goal-unit".to_owned()).flex_1().min_w_0())
                         .child(Label::new(strings.habit_per_day).size(LabelSize::XSmall).color(Color::Muted)),
                 )
                 .child(
@@ -368,8 +372,9 @@ impl HabitView {
                                 let selected = idx == mode_idx;
                                 div()
                                     .id(SharedString::from(format!("goal-mode-{idx}")))
+                            .test_id(move || format!("goal-mode-{idx}"))
                                     .flex_1()
-                                    .h(px(26.))
+                                    .h(touch_size(px(26.), cx))
                                     .px_1()
                                     .flex()
                                     .items_center()
@@ -392,7 +397,7 @@ impl HabitView {
                                     }))
                                     .child(
                                         Label::new(label)
-                                            .size(LabelSize::XSmall)
+                                            .size(if is_touch(cx) { LabelSize::Small } else { LabelSize::XSmall })
                                             .color(if selected { Color::Accent } else { Color::Default }),
                                     )
                             }),
@@ -521,7 +526,7 @@ impl HabitView {
             .child(
                 ListItem::new("gd-forever")
                     .height(px(30.))
-                    .child(Label::new(strings.habit_forever).size(LabelSize::Small))
+                    .child(Label::new(strings.habit_forever).size(control_label(cx)))
                     .when(edit.goal_days.is_none(), |el| el.end_slot(Label::new("✓").color(Color::Accent)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let restore = this.edit_input_focused(|e| {
@@ -538,7 +543,7 @@ impl HabitView {
                 let selected = edit.goal_days == Some(days);
                 ListItem::new(SharedString::from(format!("gd-{days}")))
                     .height(px(30.))
-                    .child(Label::new(format!("{days} {}", day_unit_str(days as i64, strings))).size(LabelSize::Small))
+                    .child(Label::new(format!("{days} {}", day_unit_str(days as i64, strings))).size(control_label(cx)))
                     .when(selected, |el| el.end_slot(Label::new("✓").color(Color::Accent)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let restore = this.edit_input_focused(|e| {
@@ -558,18 +563,19 @@ impl HabitView {
                     .child(
                         h_flex()
                             .flex_1()
-                            .h(px(28.))
+                            .h(touch_size(px(28.), cx))
                             .px_2()
                             .rounded(px(6.))
                             .border_1()
                             .border_color(theme.colors().accent)
+                            .when(is_touch(cx), |el| el.text_size(px(16.)))
                             .bg(theme.colors().background)
                             .child(input),
                     )
                     .into_any_element(),
                 None => ListItem::new("gd-custom")
                     .height(px(30.))
-                    .child(Label::new(strings.habit_custom).size(LabelSize::Small).color(Color::Accent))
+                    .child(Label::new(strings.habit_custom).size(control_label(cx)).color(Color::Accent))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_goal_days_input(window, cx);
                     }))
@@ -597,7 +603,7 @@ impl HabitView {
                 let label = self.section_label(section, cx);
                 ListItem::new(SharedString::from(format!("sec-opt-{}", section.key())))
                     .height(px(30.))
-                    .child(Label::new(label).size(LabelSize::Small))
+                    .child(Label::new(label).size(control_label(cx)))
                     .when(selected, |el| el.end_slot(Label::new("✓").color(Color::Accent)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let restore = this.edit_input_focused(|e| {
@@ -631,11 +637,12 @@ impl HabitView {
                         .child(
                             h_flex()
                                 .flex_1()
-                                .h(px(28.))
+                                .h(touch_size(px(28.), cx))
                                 .px_2()
                                 .rounded(px(6.))
                                 .border_1()
                                 .border_color(theme.colors().accent)
+                                .when(is_touch(cx), |el| el.text_size(px(16.)))
                                 .bg(theme.colors().background)
                                 .child(input),
                         )
@@ -643,7 +650,7 @@ impl HabitView {
                     None => ListItem::new("sec-add-new")
                         .height(px(30.))
                         .start_slot(Icon::new(IconName::Plus).size(IconSize::XSmall).color(Color::Accent))
-                        .child(Label::new(strings.habit_add_section).size(LabelSize::Small).color(Color::Accent))
+                        .child(Label::new(strings.habit_add_section).size(control_label(cx)).color(Color::Accent))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_new_section_input(window, cx);
                         }))
@@ -654,6 +661,7 @@ impl HabitView {
 
     pub(crate) fn render_icon_picker(&self, edit: &HabitEdit, tab: usize, cx: &mut Context<Self>) -> Div {
         let strings = i18n::t(cx);
+        let touch = is_touch(cx);
         let theme = cx.theme().clone();
         popover(cx)
             .w(px(276.))
@@ -668,8 +676,9 @@ impl HabitView {
                     let selected = idx == tab;
                     div()
                         .id(SharedString::from(format!("icon-tab-{idx}")))
+                            .test_id(move || format!("icon-tab-{idx}"))
                         .flex_1()
-                        .h(px(26.))
+                        .h(touch_size(px(26.), cx))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -677,33 +686,39 @@ impl HabitView {
                         .cursor_pointer()
                         .bg(if selected { theme.colors().accent.opacity(0.18) } else { theme.colors().surface_background })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let focus = (idx == 2).then(|| this.editing.as_ref().map(|e| e.icon_text.focus_handle(cx))).flatten();
+                            let input = this.editing.as_ref().filter(|_| idx == 2).map(|e| e.icon_text.clone());
                             this.update_edit(cx, |e| e.icon_picker = Some(idx));
-                            if let Some(focus) = focus {
-                                this.pending_focus = None;
-                                window.focus(&focus, cx);
+                            if let Some(input) = input {
+                                this.focus_field(&input, window, cx);
                             }
                         }))
                         .child(
                             Label::new(strings.habit_icon_tabs[idx])
-                                .size(LabelSize::XSmall)
+                                .size(if touch { LabelSize::Default } else { LabelSize::XSmall })
                                 .color(if selected { Color::Accent } else { Color::Default }),
                         )
                 })),
             )
             // Color palette strip
             .child(
-                h_flex().flex_wrap().gap_1p5().children(lists_panel::LIST_COLORS.iter().enumerate().map(|(i, hex)| {
+                h_flex().when(!touch, |el| el.flex_wrap().gap_1p5()).children(lists_panel::LIST_COLORS.iter().enumerate().map(|(i, hex)| {
                     let selected = edit.color.as_deref() == Some(*hex);
                     let color = lists_panel::parse_color(Some(hex)).unwrap_or(theme.colors().accent);
-                    div()
-                        .id(SharedString::from(format!("icon-color-{i}")))
-                        .size(px(20.))
+                    let swatch = div()
+                        .size(px(if touch { 26. } else { 20. }))
                         .rounded_full()
                         .bg(color)
                         .border_2()
                         .border_color(if selected { theme.colors().text } else { gpui::transparent_black() })
-                        .cursor_pointer()
+                        .cursor_pointer();
+                    let target = if touch {
+                        div().flex_1().h(TOUCH_TARGET).flex().items_center().justify_center().child(swatch)
+                    } else {
+                        swatch
+                    };
+                    target
+                        .id(SharedString::from(format!("icon-color-{i}")))
+                        .test_id(move || format!("icon-color-{i}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_edit(cx, |e| e.color = Some((*hex).to_owned()));
                         }))
@@ -711,7 +726,7 @@ impl HabitView {
             )
             .child(match tab {
                 2 => h_flex()
-                    .h(px(30.))
+                    .h(touch_size(px(30.), cx))
                     .px_2()
                     .rounded(px(6.))
                     .border_1()
@@ -726,7 +741,8 @@ impl HabitView {
                     .children(HABIT_EMOJI.iter().enumerate().map(|(i, emoji)| {
                         div()
                             .id(SharedString::from(format!("icon-emoji-{i}")))
-                            .size(px(30.))
+                            .test_id(move || format!("icon-emoji-{i}"))
+                            .size(touch_size(px(30.), cx))
                             .rounded(px(6.))
                             .flex()
                             .items_center()

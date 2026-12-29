@@ -5,12 +5,13 @@ use fern_core::habit::{
 };
 use gpui::{Entity, Focusable as _, FontWeight};
 use ui::prelude::*;
-use ui::{Button, ButtonVariant, Modal, Placement, PopoverAttachment};
+use ui::{BottomSheet, Button, ButtonVariant, Modal, Placement, PopoverAttachment, adaptive::TOUCH_TARGET};
 
 use desktop_common::calendar;
 use desktop_common::text_input::{Cancelled, Mode, Submitted, TextInput};
 use fern_i18n as i18n;
 
+use crate::panes::{control_label, is_touch, named};
 use crate::{ConfirmAction, HabitView, PendingFocus, avatar};
 
 /// Unified Create / Edit Habit modal state.
@@ -50,9 +51,16 @@ pub(crate) struct HabitEdit {
     /// Original span values when editing, used to detect cycle-reset confirmation.
     pub original_start_date: Option<NaiveDate>,
     pub original_goal_days: Option<u32>,
+    /// What the form held when it was opened.
+    pub original: HabitDraft,
+    pub reminder_scroll: gpui::ScrollHandle,
 }
 
 impl HabitEdit {
+    pub(crate) fn is_changed(&self, cx: &App) -> bool {
+        HabitView::draft(self, cx) != self.original
+    }
+
     /// Closes the active nested popover or inline input inside the modal, returning `true` if one was open.
     pub(crate) fn dismiss_popover(&mut self) -> bool {
         if self.icon_picker.take().is_some() || self.reminder_picker.take().is_some() {
@@ -131,8 +139,7 @@ impl HabitView {
             auto_reminder = true;
         }
 
-        self.pending_focus = None;
-        window.focus(&name.focus_handle(cx), cx);
+        self.focus_field(&name, window, cx);
         self.editing = Some(HabitEdit {
             id: None,
             name,
@@ -161,7 +168,10 @@ impl HabitView {
             record_enable: false,
             original_start_date: None,
             original_goal_days: None,
+            original: HabitDraft::default(),
+            reminder_scroll: Default::default(),
         });
+        self.remember_original(cx);
         self.detail_menu_open = false;
         self.card_menu = None;
         self.day_menu = None;
@@ -209,8 +219,11 @@ impl HabitView {
         let auto_reminder = habit.reminders.len() == 1
             && habit.section.default_reminder() == Some(habit.reminders[0]);
 
-        self.pending_focus = None;
-        window.focus(&name.focus_handle(cx), cx);
+        if is_touch(cx) {
+            self.focus_or_defer(PendingFocus::View, Some(window), cx);
+        } else {
+            self.focus_field(&name, window, cx);
+        }
         self.editing = Some(HabitEdit {
             id: Some(habit.id),
             name,
@@ -239,11 +252,20 @@ impl HabitView {
             record_enable: habit.record_enable,
             original_start_date: habit.start_date,
             original_goal_days: habit.goal_days,
+            original: HabitDraft::default(),
+            reminder_scroll: Default::default(),
         });
+        self.remember_original(cx);
         self.detail_menu_open = false;
         self.card_menu = None;
         self.day_menu = None;
         cx.notify();
+    }
+
+    fn remember_original(&mut self, cx: &App) {
+        if let Some(edit) = self.editing.as_mut() {
+            edit.original = Self::draft(edit, cx);
+        }
     }
 
     pub(crate) fn close_edit_modal(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -266,6 +288,13 @@ impl HabitView {
             this.flush_pending_focus(window, cx);
         })
         .detach();
+        for input in [amount_input, step_input, unit] {
+            cx.subscribe_in(input, window, |this, _, _: &Submitted, window, cx| {
+                this.update_edit(cx, |edit| edit.open = None);
+                this.focus_or_defer(PendingFocus::EditName, Some(window), cx);
+            })
+            .detach();
+        }
         for input in [name, amount_input, step_input, unit] {
             cx.subscribe_in(input, window, |this, _, _: &Cancelled, window, cx| {
                 let closed_popover = this.editing.as_mut().is_some_and(HabitEdit::dismiss_popover);
@@ -308,8 +337,11 @@ impl HabitView {
         let input = self.editing.as_ref().map(|e| e.reminder_input.clone());
         if let Some(input) = input {
             input.update(cx, |inp, cx| inp.set_text(formatted, cx));
-            self.pending_focus = None;
-            window.focus(&input.focus_handle(cx), cx);
+            if !is_touch(cx) {
+                self.focus_field(&input, window, cx);
+            } else if let Some(edit) = self.editing.as_ref() {
+                edit.reminder_scroll.set_offset(gpui::point(px(0.), -TOUCH_TARGET * reminder_slot(default_time) as f32));
+            }
         }
         self.update_edit(cx, |e| {
             e.open = None;
@@ -391,10 +423,11 @@ impl HabitView {
     }
 
     fn build_draft(edit: &HabitEdit, cx: &App) -> Option<HabitDraft> {
+        Some(Self::draft(edit, cx)).filter(|draft| !draft.name.is_empty())
+    }
+
+    fn draft(edit: &HabitEdit, cx: &App) -> HabitDraft {
         let name = edit.name.read(cx).text().trim().to_owned();
-        if name.is_empty() {
-            return None;
-        }
         let goal = if edit.has_goal {
             let amount = parse_amount(edit.amount_input.read(cx).text()).unwrap_or(1.0);
             let mode = match edit.mode {
@@ -412,7 +445,7 @@ impl HabitView {
         reminders.sort();
         reminders.dedup();
         reminders.truncate(MAX_REMINDERS);
-        Some(HabitDraft {
+        HabitDraft {
             name,
             goal,
             reminders: reminders.clone(),
@@ -424,7 +457,7 @@ impl HabitView {
             section: edit.section,
             constant_reminder: !reminders.is_empty() && edit.constant_reminder,
             record_enable: edit.record_enable,
-        })
+        }
     }
 
     pub(crate) fn request_save_edit(&mut self, cx: &mut Context<Self>) {
@@ -459,6 +492,7 @@ impl HabitView {
                 Ok(created) => {
                     self.show_archived = false;
                     self.selected = Some(created.id);
+                    self.revealing = Some(created.id);
                 }
                 Err(err) => desktop_common::logging::log_error("habit_ui", format!("failed to create habit: {err:#}")),
             },
@@ -467,7 +501,7 @@ impl HabitView {
         self.reload(cx);
     }
 
-    pub(crate) fn render_edit_modal(&self, edit: &HabitEdit, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_edit_modal(&self, edit: &HabitEdit, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let today = Local::now().date_naive();
@@ -492,20 +526,26 @@ impl HabitView {
         };
         let title_text = if edit.id.is_some() { strings.edit_habit } else { strings.habit_add_title };
 
+        let touch = is_touch(cx);
+        let label_size = control_label(cx);
+        let control_height = touch_size(px(32.), cx);
         let option = |id: &'static str, label: &'static str, on: bool| {
             h_flex()
                 .id(id)
-                .h(px(26.))
+                .test_id(move || id.to_owned())
+                .h(if touch { TOUCH_TARGET } else { px(26.) })
                 .gap_2()
                 .cursor_pointer()
                 .child(Checkbox::new(SharedString::from(format!("{id}-box"))).toggle_state(on))
-                .child(Label::new(label).size(LabelSize::Small))
+                .child(Label::new(label).size(label_size).truncate())
         };
         let field = |child: AnyElement| {
             h_flex()
                 .flex_1()
                 .min_w_0()
-                .h(px(32.))
+                .test_id(|| "habit-edit-name".to_owned())
+                .h(control_height)
+                .when(touch, |el| el.text_size(px(16.)))
                 .px(px(10.))
                 .rounded(px(6.))
                 .border_1()
@@ -523,8 +563,10 @@ impl HabitView {
         let menu_row = |which: EditRow, id: &'static str, text: String, open: bool, cx: &mut Context<Self>| {
             h_flex()
                 .id(id)
-                .h(px(32.))
+                .test_id(move || id.to_owned())
+                .h(control_height)
                 .px(px(10.))
+                .gap_1()
                 .justify_between()
                 .rounded(px(6.))
                 .border_1()
@@ -547,7 +589,7 @@ impl HabitView {
                         }
                     });
                 }))
-                .child(Label::new(text).size(LabelSize::Small).truncate())
+                .child(Label::new(text).size(label_size).truncate())
                 .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(Color::Muted))
         };
 
@@ -686,7 +728,7 @@ impl HabitView {
                 strings.reminder,
                 h_flex()
                     .flex_wrap()
-                    .gap_1p5()
+                    .gap(px(if touch { 8. } else { 6. }))
                     .children(edit.reminders.iter().enumerate().map(|(idx, &time)| {
                         let label = calendar::format_time(time, strings, cx);
                         let picker_open = edit.reminder_picker == Some(Some(idx));
@@ -695,8 +737,10 @@ impl HabitView {
                             .child(
                                 h_flex()
                                     .id(SharedString::from(format!("habit-rem-{idx}")))
-                                    .h(px(28.))
-                                    .px_2()
+                                    .test_id(move || format!("habit-rem-{idx}"))
+                                    .h(touch_size(px(28.), cx))
+                                    .pl(px(if touch { 12. } else { 8. }))
+                                    .when(!touch, |el| el.pr_2())
                                     .gap_1()
                                     .rounded(px(6.))
                                     .cursor_pointer()
@@ -707,10 +751,14 @@ impl HabitView {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_reminder_picker(Some(idx), window, cx);
                                     }))
-                                    .child(Label::new(label).size(LabelSize::XSmall))
+                                    .child(Label::new(label).size(if touch { LabelSize::Default } else { LabelSize::XSmall }))
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("habit-rem-del-{idx}")))
+                                            .test_id(move || format!("habit-rem-del-{idx}"))
+                                            .when(touch, |el| {
+                                                el.h_full().w(px(40.)).flex().items_center().justify_center()
+                                            })
                                             .cursor_pointer()
                                             .child(Icon::new(IconName::X).size(IconSize::XSmall).color(Color::Muted))
                                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -744,6 +792,8 @@ impl HabitView {
                         el.child(
                             div()
                                 .relative()
+                                .test_id(|| "habit-rem-add".to_owned())
+                                .when(touch, |el| el.h(TOUCH_TARGET).flex().items_center())
                                 .child(
                                     IconButton::new("habit-rem-add", IconName::Plus)
                                         .size(px(28.))
@@ -781,7 +831,73 @@ impl HabitView {
                 )),
             );
 
-        Modal::new("habit-modal")
+        let identity = h_flex()
+            .flex_none()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("habit-edit-icon")
+                            .test_id(|| "habit-edit-icon".to_owned())
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let restore = this.edit_input_focused(|e| {
+                                    e.icon_picker.is_some() && e.icon_text.focus_handle(cx).is_focused(window)
+                                });
+                                this.update_edit_and_restore_name(restore, window, cx, |e| {
+                                    e.icon_picker = if e.icon_picker.is_some() { None } else { Some(0) };
+                                });
+                            }))
+                            .child(avatar(&preview, touch_size(px(36.), cx), cx)),
+                    )
+                    .when_some(edit.icon_picker, |el, tab| {
+                        el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_icon_picker(edit, tab, cx)))
+                    }),
+            )
+            .child(field(edit.name.clone().into_any_element()));
+        let close = IconButton::new("habit-edit-close", IconName::X)
+            .tooltip(Tooltip::text(strings.close))
+            .on_click(cx.listener(|this, _, window, cx| this.leave_edit(window, cx)));
+        let save = named(
+            "habit-edit-save",
+            Button::new("habit-edit-save", strings.save)
+                .variant(ButtonVariant::Primary)
+                .disabled(!can_save)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.request_save_edit(cx);
+                    this.flush_pending_focus(window, cx);
+                })),
+        );
+
+        if self.uses_sheets(cx) {
+            let title = div()
+                .flex_1()
+                .min_w_0()
+                .child(Label::new(title_text).weight(FontWeight::SEMIBOLD).truncate());
+            // The keyboard leaves no room below the fields, so the form is saved from its top.
+            let header = h_flex().flex_none().gap_1().child(named("habit-edit-close", close)).child(title).child(save);
+            let body = v_scroll("habit-edit-fields", div().id("habit-edit-scroll").pb_2().child(fields)).compact();
+            let content = v_flex()
+                .test_id(|| "habit-edit".to_owned())
+                .max_h(BottomSheet::content_height(window))
+                .px_1()
+                .gap_3()
+                .child(header)
+                .child(identity)
+                .child(body);
+            let view = cx.entity().downgrade();
+            return BottomSheet::new("habit-edit-sheet", content)
+                .priority(0)
+                .on_dismiss(move |window, cx| {
+                    view.update(cx, |this, cx| this.leave_edit(window, cx)).ok();
+                })
+                .into_any_element();
+        }
+
+        let dialog = Modal::new("habit-modal")
             .width(px(470.))
             .max_height(px(640.))
             .child(
@@ -789,48 +905,10 @@ impl HabitView {
                     .flex_none()
                     .justify_between()
                     .child(Label::new(title_text).size(LabelSize::Large).weight(FontWeight::SEMIBOLD))
-                    .child(
-                        IconButton::new("habit-edit-close", IconName::X)
-                            .tooltip(Tooltip::text(strings.close))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_edit_modal(Some(window), cx);
-                            })),
-                    ),
+                    .child(close),
             )
-            // Name + Icon picker trigger
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                div()
-                                    .id("habit-edit-icon")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let restore = this.edit_input_focused(|e| {
-                                            e.icon_picker.is_some() && e.icon_text.focus_handle(cx).is_focused(window)
-                                        });
-                                        this.update_edit_and_restore_name(restore, window, cx, |e| {
-                                            e.icon_picker = if e.icon_picker.is_some() { None } else { Some(0) };
-                                        });
-                                    }))
-                                    .child(avatar(&preview, px(36.), cx)),
-                            )
-                            .when_some(edit.icon_picker, |el, tab| {
-                                el.child(PopoverAttachment::new(
-                                    Placement::BelowLeft,
-                                    self.render_icon_picker(edit, tab, cx),
-                                ))
-                            }),
-                    )
-                    .child(field(edit.name.clone().into_any_element())),
-            )
+            .child(identity)
             .scrollable_body(fields)
-            // Footer buttons
             .child(
                 h_flex()
                     .flex_none()
@@ -840,22 +918,17 @@ impl HabitView {
                     .child(
                         Button::new("habit-edit-cancel", strings.cancel)
                             .variant(ButtonVariant::Secondary)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_edit_modal(Some(window), cx);
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.leave_edit(window, cx))),
                     )
-                    .child(
-                        Button::new("habit-edit-save", strings.save)
-                            .variant(ButtonVariant::Primary)
-                            .disabled(!can_save)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_save_edit(cx);
-                                this.flush_pending_focus(window, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
+                    .child(save),
+            );
+        self.over_window(dialog, 0, window, cx)
     }
+}
+
+/// The time picker's row for `time`, one for every quarter of an hour.
+fn reminder_slot(time: NaiveTime) -> u32 {
+    time.hour() * 4 + time.minute() / 15
 }
 
 fn next_hour_time() -> NaiveTime {

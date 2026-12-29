@@ -6,14 +6,16 @@ use fern_core::habit::{
 };
 use gpui::FontWeight;
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, SubmenuItem, popover};
+use ui::adaptive::TOUCH_TARGET;
+use ui::{Placement, PopoverAttachment, SubmenuItem, TouchHighlight, popover};
 
 use desktop_common::habit_helpers::mood_emoji;
 use desktop_common::{calendar, layout};
 use fern_i18n as i18n;
 
 use crate::dialogs::CompletedCyclesModal;
-use crate::modal::day_unit_str;
+use crate::modal::{day_unit_str, frequency_label};
+use crate::panes::{control_label, is_touch, named};
 use crate::{ConfirmAction, DetailSubmenu, HabitView, STREAK_BEST_SETTING, StartFocus, avatar};
 
 impl HabitView {
@@ -27,6 +29,8 @@ impl HabitView {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let status_colors = theme.status().clone();
+        let compact = self.panes.is_compact();
+        let touch = is_touch(cx);
         let id = habit.id;
         let week_start = calendar::week_start(cx);
         let empty = HashSet::new();
@@ -76,7 +80,7 @@ impl HabitView {
                         .items_end()
                         .gap_1()
                         .child(div().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::MEDIUM).child(value))
-                        .child(div().pb(px(3.)).child(Label::new(unit).size(LabelSize::Small).color(Color::Muted))),
+                        .child(div().pb(px(3.)).child(Label::new(unit).size(LabelSize::Small).color(Color::Muted).truncate())),
                 )
         };
 
@@ -97,7 +101,9 @@ impl HabitView {
             .rounded(px(8.))
             .bg(theme.colors().surface_background)
             .cursor_pointer()
-            .hover(|s| s.bg(theme.colors().element_hover))
+            .relative()
+            .child(TouchHighlight::new("press"))
+            .when(!touch, |el| el.hover(|s| s.bg(theme.colors().element_hover)))
             .tooltip(Tooltip::text(alt_streak_tip))
             .on_click(cx.listener(|this, _, _, cx| {
                 let next = !this.flag(STREAK_BEST_SETTING, false);
@@ -153,35 +159,47 @@ impl HabitView {
                         } else {
                             date_label.into()
                         };
-                        v_flex()
+                        let on_day = |target: Stateful<Div>, cx: &mut Context<Self>| {
+                            target
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.handle_detail_calendar_click(id, date, has_goal, window, cx);
+                                }))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_day_menu(id, date, ev.position, cx);
+                                    }),
+                                )
+                        };
+                        let mark = self
+                            .checkin_mark(habit, date, px(26.), cx)
+                            .id(SharedString::from(format!("detail-checkin-{date}")))
+                            .when(!touch, |el| el.tooltip(ui::Tooltip::text(day_tip)));
+                        let day = v_flex()
+                            .id(SharedString::from(format!("detail-day-{date}")))
+                            .test_id(move || format!("detail-day-{date}"))
                             .flex_1()
                             .items_center()
                             .gap_1()
                             .py_1()
-                            .when(dimmed, |el| el.opacity(0.45))
+                            .when(dimmed, |el| el.opacity(0.45));
+                        // A finger gets the whole cell, a mouse only the mark.
+                        let (day, mark) = match (blocked, touch) {
+                            (true, _) => (day, mark),
+                            (false, true) => {
+                                (on_day(day.relative().child(TouchHighlight::new("press")), cx), mark)
+                            }
+                            (false, false) => (day, on_day(mark, cx)),
+                        };
+                        day
                             .child(
                                 Label::new(date.day().to_string())
                                     .size(LabelSize::Small)
                                     .color(if date == today { Color::Accent } else { Color::Default }),
                             )
-                            .child(
-                                self.checkin_mark(habit, date, px(26.), cx)
-                                    .id(SharedString::from(format!("detail-checkin-{date}")))
-                                    .tooltip(ui::Tooltip::text(day_tip))
-                                    .when(!blocked, |el| {
-                                        el.cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.handle_detail_calendar_click(id, date, has_goal, window, cx);
-                                            }))
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Right,
-                                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_day_menu(id, date, ev.position, cx);
-                                                }),
-                                            )
-                                    }),
-                            )
+                            .child(mark)
                     }))
                     .into_any_element()
             })
@@ -190,98 +208,18 @@ impl HabitView {
         let month_label = format!("{} {}", strings.months[self.month.month0() as usize], self.month.year());
         let chart_el = habit.goal.as_ref().map(|goal| self.render_daily_goals_chart(habit, goal.amount, records, cx));
 
-        v_scroll(
+        let body = v_scroll(
             "habit-detail-scroll",
             v_flex()
                 .id("habit-detail")
-                .px_4()
+                .px(px(if compact { 12. } else { 16. }))
                 .pb_6()
                 .gap_3()
-                // Header
-                .child(
-                    h_flex()
-                        .mt(layout::header_inset(window, cx))
-                        .h(px(52.))
-                        .flex_none()
-                        .gap_2()
-                        .child(avatar(habit, px(30.), cx))
-                        .child(desktop_common::window_chrome::macos_window_drag_area(
-                            div()
-                                .id("habit-detail-header-drag")
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    Label::new(habit.name.clone())
-                                        .size(LabelSize::Large)
-                                        .weight(FontWeight::SEMIBOLD)
-                                        .truncate(),
-                                ),
-                        ))
-                        .when(!is_archived, |el| {
-                            let done_today = checked.contains(&today);
-                            el.child(
-                                h_flex()
-                                    .id("habit-detail-checkin-today")
-                                    .h(px(28.))
-                                    .px_2p5()
-                                    .gap_1()
-                                    .rounded(px(6.))
-                                    .cursor_pointer()
-                                    .bg(if done_today {
-                                        status_colors.success.opacity(0.16)
-                                    } else {
-                                        theme.colors().accent.opacity(0.14)
-                                    })
-                                    .hover(|s| {
-                                        s.bg(if done_today {
-                                            status_colors.success.opacity(0.24)
-                                        } else {
-                                            theme.colors().accent.opacity(0.22)
-                                        })
-                                    })
-                                    .child(
-                                        Icon::new(if done_today { IconName::CircleCheck } else { IconName::Check })
-                                            .size(IconSize::XSmall)
-                                            .color(if done_today {
-                                                Color::Custom(status_colors.success)
-                                            } else {
-                                                Color::Accent
-                                            }),
-                                    )
-                                    .child(
-                                        Label::new(if done_today { strings.habit_checked_in } else { strings.check_in })
-                                            .size(LabelSize::XSmall)
-                                            .weight(FontWeight::MEDIUM)
-                                            .color(if done_today {
-                                                Color::Custom(status_colors.success)
-                                            } else {
-                                                Color::Accent
-                                            }),
-                                    )
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.handle_detail_calendar_click(id, today, has_goal, window, cx);
-                                    })),
-                            )
-                        })
-                        .child(
-                            div()
-                                .relative()
-                                .child(
-                                    IconButton::new("habit-detail-more", IconName::Ellipsis)
-                                        .tooltip(ui::Tooltip::text(strings.more))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.detail_menu_open = true;
-                                            cx.notify();
-                                        })),
-                                )
-                                .when(self.detail_menu_open, |el| {
-                                    el.child(self.render_detail_menu(habit, cx))
-                                }),
-                        ),
-                )
+                .child(if compact {
+                    self.render_hero(habit, cx)
+                } else {
+                    self.render_detail_header(habit, checked.contains(&today), today, window, cx)
+                })
                 // Optional notice (e.g. >90 days limit)
                 .when_some(self.detail_notice.clone(), |el, notice| {
                     el.child(
@@ -374,13 +312,16 @@ impl HabitView {
                     el.child(
                         v_flex()
                             .id("habit-cycles-card")
+                            .test_id(|| "habit-cycles-card".to_owned())
                             .p_3()
                             .gap_2()
                             .rounded(px(8.))
                             .bg(theme.colors().surface_background)
                             .when(completed_count > 0, |card| {
                                 card.cursor_pointer()
-                                    .hover(|s| s.bg(theme.colors().element_hover))
+                                    .relative()
+                                    .child(TouchHighlight::new("press"))
+                                    .when(!touch, |el| el.hover(|s| s.bg(theme.colors().element_hover)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cycles_modal = Some(CompletedCyclesModal {
                                             habit_name: habit_name.clone(),
@@ -449,34 +390,41 @@ impl HabitView {
                                             el.child(
                                                 div()
                                                     .id("habit-month-today")
+                                                    .test_id(|| "habit-month-today".to_owned())
                                                     .px_2()
                                                     .py_0p5()
-                                                    .rounded(px(4.))
+                                                    .when(touch, |el| {
+                                                        el.h(TOUCH_TARGET).px_3().flex().items_center().relative()
+                                                    })
+                                                    .rounded(px(if touch { 8. } else { 4. }))
                                                     .bg(theme.colors().accent.opacity(0.12))
-                                                    .hover(|s| s.bg(theme.colors().accent.opacity(0.2)))
+                                                    .child(TouchHighlight::new("press"))
+                                                    .when(!touch, |el| {
+                                                        el.hover(|s| s.bg(theme.colors().accent.opacity(0.2)))
+                                                    })
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.month = calendar::month_start(Local::now().date_naive());
                                                         cx.notify();
                                                     }))
-                                                    .child(Label::new(strings.today).size(LabelSize::XSmall).color(Color::Accent)),
+                                                    .child(Label::new(strings.today).size(if touch { LabelSize::Small } else { LabelSize::XSmall }).color(Color::Accent)),
                                             )
                                         })
                                         .child(
-                                            IconButton::new("habit-month-prev", IconName::ChevronLeft)
+                                            named("habit-month-prev", IconButton::new("habit-month-prev", IconName::ChevronLeft)
                                                 .tooltip(ui::Tooltip::text("←"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.month = calendar::add_months(this.month, -1);
                                                     cx.notify();
-                                                })),
+                                                }))),
                                         )
                                         .child(
-                                            IconButton::new("habit-month-next", IconName::ChevronRight)
+                                            named("habit-month-next", IconButton::new("habit-month-next", IconName::ChevronRight)
                                                 .tooltip(ui::Tooltip::text("→"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.month = calendar::add_months(this.month, 1);
                                                     cx.notify();
-                                                })),
+                                                }))),
                                         ),
                                 ),
                         )
@@ -507,13 +455,13 @@ impl HabitView {
                                 )
                                 .when(!is_archived, |el| {
                                     el.child(
-                                        IconButton::new("habit-log-add", IconName::Plus)
+                                        named("habit-log-add", IconButton::new("habit-log-add", IconName::Plus)
                                             .icon_size(IconSize::XSmall)
                                             .tooltip(ui::Tooltip::text(strings.habit_record))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 let target_date = this.selected_date.unwrap_or(today);
                                                 this.open_log_modal(id, target_date, false, window, cx);
-                                            })),
+                                            }))),
                                     )
                                 }),
                         )
@@ -594,12 +542,13 @@ impl HabitView {
                                         }),
                                 )
                                 .when(!shown_note.is_empty(), |el| {
-                                    el.child(Label::new(shown_note).size(LabelSize::Small))
+                                    el.child(Label::new(shown_note).size(control_label(cx)))
                                 })
                                 .when(is_long, |el| {
                                     el.child(
                                         div()
                                             .id(SharedString::from(format!("log-toggle-{entry_date}")))
+                                            .when(touch, |el| el.h(TOUCH_TARGET).flex().items_center())
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 let key = (id, entry_date);
@@ -614,16 +563,177 @@ impl HabitView {
                                                 } else {
                                                     strings.habit_expand
                                                 })
-                                                .size(LabelSize::XSmall)
+                                                .size(if touch { LabelSize::Small } else { LabelSize::XSmall })
                                                 .color(Color::Accent),
                                             ),
                                     )
                                 })
                         })),
                 ),
-        )
-        .size_full()
-        .into_any_element()
+        );
+        if !compact {
+            return body.size_full().into_any_element();
+        }
+        v_flex()
+            .size_full()
+            .child(self.render_detail_bar(habit, window, cx))
+            .child(body.flex_1())
+            .when(!is_archived, |el| el.child(self.render_checkin_bar(habit, today, cx)))
+            .into_any_element()
+    }
+
+    fn render_detail_header(
+        &self,
+        habit: &Habit,
+        done_today: bool,
+        today: NaiveDate,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let strings = i18n::t(cx);
+        let theme = cx.theme().clone();
+        let touch = is_touch(cx);
+        let id = habit.id;
+        let has_goal = habit.goal.is_some();
+        let color = if done_today { theme.status().success } else { theme.colors().accent };
+        let checkin = h_flex()
+            .id("habit-detail-checkin-today")
+            .test_id(|| "habit-checkin-today".to_owned())
+            .relative()
+            .flex_none()
+            .h(touch_size(px(28.), cx))
+            .px(px(if touch { 14. } else { 10. }))
+            .gap_1()
+            .rounded(px(if touch { 8. } else { 6. }))
+            .cursor_pointer()
+            .bg(color.opacity(if done_today { 0.16 } else { 0.14 }))
+            .child(TouchHighlight::new("press"))
+            .when(!touch, |el| el.hover(|s| s.bg(color.opacity(if done_today { 0.24 } else { 0.22 }))))
+            .child(
+                Icon::new(if done_today { IconName::CircleCheck } else { IconName::Check })
+                    .size(IconSize::XSmall)
+                    .color(Color::Custom(color)),
+            )
+            .child(
+                Label::new(if done_today { strings.habit_checked_in } else { strings.check_in })
+                    .size(if touch { LabelSize::Small } else { LabelSize::XSmall })
+                    .weight(FontWeight::MEDIUM)
+                    .color(Color::Custom(color)),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.handle_detail_calendar_click(id, today, has_goal, window, cx);
+            }));
+        h_flex()
+            .mt(layout::header_inset(window, cx))
+            .h(px(52.))
+            .flex_none()
+            .gap_2()
+            .child(avatar(habit, px(30.), cx))
+            .child(desktop_common::window_chrome::macos_window_drag_area(
+                div().id("habit-detail-header-drag").flex_1().min_w_0().h_full().flex().items_center().child(
+                    Label::new(habit.name.clone()).size(LabelSize::Large).weight(FontWeight::SEMIBOLD).truncate(),
+                ),
+            ))
+            .when(!habit.archived, |el| el.child(checkin))
+            .child(self.render_detail_more(habit, cx))
+            .into_any_element()
+    }
+
+    /// The bar over the details that have a compact window to themselves.
+    fn render_detail_bar(&self, habit: &Habit, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let strings = i18n::t(cx);
+        h_flex()
+            .flex_none()
+            .mt(layout::header_inset(window, cx))
+            .h(px(56.))
+            .px(px(4.))
+            .justify_between()
+            .child(named(
+                "habit-back",
+                IconButton::new("habit-back", IconName::ChevronLeft)
+                    .size(TOUCH_TARGET)
+                    .aria_label(strings.back)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.go_back(window, cx);
+                    })),
+            ))
+            .child(self.render_detail_more(habit, cx))
+    }
+
+    fn render_detail_more(&self, habit: &Habit, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .test_id(|| "habit-detail-more".to_owned())
+            .child(
+                IconButton::new("habit-detail-more", IconName::Ellipsis)
+                    .tooltip(ui::Tooltip::text(i18n::t(cx).more))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.detail_menu_open = true;
+                        cx.notify();
+                    })),
+            )
+            .when(self.detail_menu_open, |el| el.child(self.render_detail_menu(habit, cx)))
+    }
+
+    /// The habit's whole name, which has no room beside the buttons of a phone's bar.
+    fn render_hero(&self, habit: &Habit, cx: &App) -> AnyElement {
+        let strings = i18n::t(cx);
+        let mut rhythm = frequency_label(habit.frequency, strings);
+        if let Some(goal) = &habit.goal {
+            rhythm = format!("{rhythm} · {} {}", format_amount(goal.amount), goal.unit);
+        }
+        h_flex()
+            .test_id(|| "habit-detail-hero".to_owned())
+            .flex_none()
+            .px_1()
+            .pb_1()
+            .gap_3()
+            .child(avatar(habit, px(44.), cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .line_height(px(26.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(habit.name.clone()),
+                    )
+                    .child(Label::new(rhythm).size(LabelSize::Small).color(Color::Muted)),
+            )
+            .into_any_element()
+    }
+
+    /// Today's check-in within a thumb's reach, wherever the details are scrolled to.
+    fn render_checkin_bar(&self, habit: &Habit, today: NaiveDate, cx: &mut Context<Self>) -> Div {
+        let strings = i18n::t(cx);
+        let id = habit.id;
+        let has_goal = habit.goal.is_some();
+        let record = self.records.get(&id).and_then(|records| records.iter().find(|record| record.date == today));
+        let done = record.is_some_and(|record| record.is_done());
+        let mut label = if done { strings.habit_checked_in } else { strings.check_in }.to_owned();
+        if let Some(goal) = &habit.goal {
+            let amount = record.map_or(0., |record| record.value);
+            label = format!("{label} · {}/{} {}", format_amount(amount), format_amount(goal.amount), goal.unit);
+        }
+        div()
+            .flex_none()
+            .px(px(12.))
+            .py_2()
+            .border_t_1()
+            .border_color(cx.theme().colors().border)
+            .child(named(
+                "habit-checkin-today",
+                Button::new("habit-checkin-today", label)
+                    .icon(if done { IconName::CircleCheck } else { IconName::Check })
+                    .variant(if done { ButtonVariant::Secondary } else { ButtonVariant::Primary })
+                    .full_width()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.handle_detail_calendar_click(id, today, has_goal, window, cx);
+                    })),
+            ))
     }
 
     fn render_detail_menu(&self, habit: &Habit, cx: &mut Context<Self>) -> PopoverAttachment {
@@ -651,6 +761,7 @@ impl HabitView {
                     this.detail_menu_open = false;
                     cx.notify();
                 }))
+                .children(self.sheet_title(habit.name.clone(), cx))
                 .child(self.menu_entry(
                     "habit-edit-entry",
                     ListItem::new("habit-edit")
@@ -804,7 +915,7 @@ impl HabitView {
         habit: &Habit,
         goal_amount: f64,
         records: &[fern_core::Checkin],
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
@@ -832,6 +943,18 @@ impl HabitView {
         let unit_suffix = if unit.is_empty() { String::new() } else { format!(" {unit}") };
         let goal_str = format_amount(goal_amount);
         let hover_bg = theme.colors().element_hover.opacity(0.35);
+        let touch = is_touch(cx);
+        let describe = |index: usize| {
+            let day = calendar::format_date(first + chrono::Duration::days(index as i64), strings, cx);
+            format!("{day} · {}/{goal_str}{unit_suffix}", format_amount(values[index]))
+        };
+        let tips: Vec<String> = (0..days_in_month).map(describe).collect();
+        // A finger has no tooltip: the bar it tapped is told in the heading.
+        let told = self
+            .chart_day
+            .filter(|day| touch && *day >= first && *day < next)
+            .map(|day| (day - first).num_days() as usize);
+        let heading = told.map_or_else(|| format!("{goal_str}{unit_suffix}"), |index| tips[index].clone());
 
         v_flex()
             .p_3()
@@ -843,8 +966,8 @@ impl HabitView {
                     .justify_between()
                     .child(Label::new(strings.habit_daily_goals).size(LabelSize::Small).weight(FontWeight::MEDIUM))
                     .child(
-                        Label::new(format!("{goal_str}{unit_suffix}"))
-                            .size(LabelSize::XSmall)
+                        Label::new(heading)
+                            .size(if touch { LabelSize::Small } else { LabelSize::XSmall })
                             .color(Color::Muted),
                     ),
             )
@@ -901,22 +1024,24 @@ impl HabitView {
                         )
                         .size_full(),
                     )
-                    .child(h_flex().absolute().inset_0().children((0..days_in_month).map(|i| {
-                        let day = first + chrono::Duration::days(i as i64);
-                        let tip = format!(
-                            "{} · {}/{}{}",
-                            calendar::format_date(day, strings, cx),
-                            format_amount(values[i]),
-                            goal_str,
-                            unit_suffix
-                        );
-                        div()
-                            .id(SharedString::from(format!("habit-goal-bar-{i}")))
+                    .child(h_flex().absolute().inset_0().children(tips.into_iter().enumerate().map(|(index, tip)| {
+                        let day = first + chrono::Duration::days(index as i64);
+                        let bar = div()
+                            .id(SharedString::from(format!("habit-goal-bar-{index}")))
+                            .test_id(move || format!("habit-goal-bar-{index}"))
                             .flex_1()
                             .h_full()
-                            .rounded(px(3.))
-                            .hover(move |s| s.bg(hover_bg))
-                            .tooltip(Tooltip::text(tip))
+                            .rounded(px(3.));
+                        if touch {
+                            bar.when(told == Some(index), |el| el.bg(theme.colors().element_hover)).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.chart_day = (this.chart_day != Some(day)).then_some(day);
+                                    cx.notify();
+                                },
+                            ))
+                        } else {
+                            bar.hover(move |s| s.bg(hover_bg)).tooltip(Tooltip::text(tip))
+                        }
                     }))),
             )
             .child(
