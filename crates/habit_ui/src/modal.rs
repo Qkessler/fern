@@ -631,9 +631,10 @@ impl HabitView {
                         cx,
                     ))
                     .when(edit.open == Some(EditRow::Frequency), |el| {
-                        el.child(PopoverAttachment::new(
+                        el.child(under_field(
                             Placement::BelowLeft,
                             self.render_frequency_popover(edit, cx),
+                            cx,
                         ))
                     })
                     .into_any_element(),
@@ -651,7 +652,7 @@ impl HabitView {
                         cx,
                     ))
                     .when(edit.open == Some(EditRow::Goal), |el| {
-                        el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_goal_popover(edit, cx)))
+                        el.child(under_field(Placement::BelowLeft, self.render_goal_popover(edit, cx), cx))
                     })
                     .into_any_element(),
             ))
@@ -675,9 +676,10 @@ impl HabitView {
                                         cx,
                                     ))
                                     .when(edit.open == Some(EditRow::StartDate), |el| {
-                                        el.child(PopoverAttachment::new(
+                                        el.child(under_field(
                                             Placement::BelowLeft,
                                             self.render_start_date_popover(edit, today, cx),
+                                            cx,
                                         ))
                                     }),
                             ),
@@ -698,9 +700,10 @@ impl HabitView {
                                         cx,
                                     ))
                                     .when(edit.open == Some(EditRow::GoalDays), |el| {
-                                        el.child(PopoverAttachment::new(
+                                        el.child(under_field(
                                             Placement::BelowRight,
                                             self.render_goal_days_popover(edit, cx),
+                                            cx,
                                         ))
                                     }),
                             ),
@@ -719,7 +722,7 @@ impl HabitView {
                         cx,
                     ))
                     .when(edit.open == Some(EditRow::Section), |el| {
-                        el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_section_popover(edit, cx)))
+                        el.child(under_field(Placement::BelowLeft, self.render_section_popover(edit, cx), cx))
                     })
                     .into_any_element(),
             ))
@@ -781,9 +784,10 @@ impl HabitView {
                                     ),
                             )
                             .when(picker_open, |el| {
-                                el.child(PopoverAttachment::new(
+                                el.child(under_field(
                                     Placement::BelowLeft,
                                     self.render_reminder_time_picker(edit, Some(idx), cx),
+                                    cx,
                                 ))
                             })
                     }))
@@ -804,9 +808,10 @@ impl HabitView {
                                         })),
                                 )
                                 .when(picker_open, |el| {
-                                    el.child(PopoverAttachment::new(
+                                    el.child(under_field(
                                         Placement::BelowLeft,
                                         self.render_reminder_time_picker(edit, None, cx),
+                                        cx,
                                     ))
                                 }),
                         )
@@ -854,7 +859,7 @@ impl HabitView {
                             .child(avatar(&preview, touch_size(px(36.), cx), cx)),
                     )
                     .when_some(edit.icon_picker, |el, tab| {
-                        el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_icon_picker(edit, tab, cx)))
+                        el.child(under_field(Placement::BelowLeft, self.render_icon_picker(edit, tab, cx), cx))
                     }),
             )
             .child(name_field);
@@ -927,6 +932,15 @@ impl HabitView {
             );
         self.over_window(dialog, 0, window, cx)
     }
+}
+
+/// A popover leaves room for a control of a mouse's size. A finger's is taller, and would be covered.
+fn under_field(placement: Placement, content: Div, cx: &App) -> AnyElement {
+    let popover = PopoverAttachment::new(placement, content);
+    if !is_touch(cx) {
+        return popover.into_any_element();
+    }
+    div().absolute().left_0().right_0().bottom_0().h(px(30.)).child(popover).into_any_element()
 }
 
 /// The time picker's row for `time`, one for every quarter of an hour.
