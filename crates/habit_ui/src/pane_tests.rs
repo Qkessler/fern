@@ -292,6 +292,8 @@ fn a_tablet_has_room_for_a_finger_in_its_pickers(cx: &mut TestAppContext) {
     let week: Vec<String> = (0..7).map(|days_ago| screen.checkin(0, days_ago)).collect();
     screen.tap("habit-add");
     screen.tap("habit-edit-freq");
+    let field = screen.bounds("habit-edit-freq").unwrap();
+    assert!(screen.bounds("freq-tab-0").unwrap().top() > field.bottom());
     let weekdays: Vec<String> = (0..7).map(|day| format!("freq-wd-{day}")).collect();
     for size in [TABLET, (768., 1024.), (700., 1000.)] {
         screen.resize(size);
