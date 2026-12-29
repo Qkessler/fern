@@ -109,6 +109,8 @@ impl HabitView {
                     .items_center()
                     .child(
                         h_flex()
+                            .id("reminder-field")
+                            .on_click(Self::focus_on_click(&edit.reminder_input, cx))
                             .flex_1()
                             .min_w_0()
                             .h(touch_size(px(28.), cx))
@@ -304,6 +306,8 @@ impl HabitView {
         };
         let input_box = |input: Entity<TextInput>| {
             h_flex()
+                .id(("goal-field", input.entity_id()))
+                .on_click(Self::focus_on_click(&input, cx))
                 .h(touch_size(px(28.), cx))
                 .px_2()
                 .text_size(px(if is_touch(cx) { 16. } else { 13. }))
@@ -730,6 +734,8 @@ impl HabitView {
             )
             .child(match tab {
                 2 => h_flex()
+                    .id("icon-text-field")
+                    .on_click(Self::focus_on_click(&edit.icon_text, cx))
                     .h(touch_size(px(30.), cx))
                     .px_2()
                     .rounded(px(6.))

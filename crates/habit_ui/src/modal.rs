@@ -539,20 +539,20 @@ impl HabitView {
                 .child(Checkbox::new(SharedString::from(format!("{id}-box"))).toggle_state(on))
                 .child(Label::new(label).size(label_size).truncate())
         };
-        let field = |child: AnyElement| {
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .test_id(|| "habit-edit-name".to_owned())
-                .h(control_height)
-                .when(touch, |el| el.text_size(px(16.)))
-                .px(px(10.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.colors().border)
-                .bg(theme.colors().background)
-                .child(child)
-        };
+        let name_field = h_flex()
+            .id("habit-edit-name")
+            .on_click(Self::focus_on_click(&edit.name, cx))
+            .flex_1()
+            .min_w_0()
+            .test_id(|| "habit-edit-name".to_owned())
+            .h(control_height)
+            .when(touch, |el| el.text_size(px(16.)))
+            .px(px(10.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.colors().border)
+            .bg(theme.colors().background)
+            .child(edit.name.clone());
         let row = |label: &'static str, right: AnyElement| {
             h_flex()
                 .gap(px(12.))
@@ -857,7 +857,7 @@ impl HabitView {
                         el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_icon_picker(edit, tab, cx)))
                     }),
             )
-            .child(field(edit.name.clone().into_any_element()));
+            .child(name_field);
         let close = IconButton::new("habit-edit-close", IconName::X)
             .tooltip(Tooltip::text(strings.close))
             .on_click(cx.listener(|this, _, window, cx| this.leave_edit(window, cx)));
