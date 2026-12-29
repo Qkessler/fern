@@ -135,6 +135,8 @@ export async function run({ fern, screenshot }) {
   await fern.element("habit-archive-entry");
   await shoot("menu");
   await fern.tap("habit-edit-entry");
+  await fern.element("habit-edit-name");
+  await settle();
   await fern.fill("habit-edit-name", EDITED);
   await fern.tap("habit-edit-save");
   await habit(EDITED);

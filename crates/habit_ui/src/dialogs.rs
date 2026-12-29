@@ -295,12 +295,7 @@ impl HabitView {
                     .id("habit-log-note")
                     .test_id(|| "habit-log-note".to_owned())
                     .map(|el| if touch { el.min_h(px(110.)) } else { el.h(px(110.)) })
-                    // The text answers a tap only as far down as it reaches.
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(input) = this.log_modal.as_ref().map(|log| log.note_input.clone()) {
-                            this.focus_field(&input, window, cx);
-                        }
-                    }))
+                    .on_click(Self::focus_on_click(&modal.note_input, cx))
                     .p_2()
                     .when(touch, |el| el.text_size(px(16.)))
                     .rounded(px(6.))
@@ -403,7 +398,9 @@ impl HabitView {
             .items_center()
             .child(
                 h_flex()
+                    .id("habit-amount")
                     .test_id(|| "habit-amount".to_owned())
+                    .on_click(Self::focus_on_click(&modal.input, cx))
                     .flex_1()
                     .h(touch_size(px(34.), cx))
                     .px_2()

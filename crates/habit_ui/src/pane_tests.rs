@@ -303,3 +303,17 @@ fn a_tablet_has_room_for_a_finger_in_its_pickers(cx: &mut TestAppContext) {
     }
     assert!(screen.shown("freq-wd-6"));
 }
+
+#[gpui::test]
+fn a_tap_at_the_edge_of_a_field_focuses_it(cx: &mut TestAppContext) {
+    let mut screen = screen(PHONE, InputMode::Touch, cx);
+    let habit = screen.habits[0];
+    screen.update(|view, window, cx| view.open_edit_modal(habit, window, cx));
+    let field = screen.bounds("habit-edit-name").unwrap();
+    let edge = gpui::point(field.center().x, field.top() + px(4.));
+    screen.touch(edge, TouchPhase::Started);
+    screen.touch(edge, TouchPhase::Ended);
+    screen.cx.simulate_input("!");
+    let name = screen.update(|view, _, cx| view.editing.as_ref().unwrap().name.read(cx).text().to_owned());
+    assert!(name.contains('!'), "{name}");
+}

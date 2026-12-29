@@ -162,6 +162,15 @@ impl HabitView {
         self.panes.is_compact() && is_touch(cx)
     }
 
+    /// For the box around a field: the text itself answers a tap only as far as its lines reach.
+    pub(crate) fn focus_on_click(
+        input: &Entity<TextInput>,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let input = input.clone();
+        cx.listener(move |this, _, window, cx| this.focus_field(&input, window, cx))
+    }
+
     /// Focuses a field the user has just asked for, so a phone opens its keyboard too.
     pub(crate) fn focus_field(&mut self, input: &Entity<TextInput>, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_focus = None;
