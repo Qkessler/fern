@@ -273,11 +273,8 @@ impl CalendarView {
         self.save_filter(next, cx);
     }
 
-    pub(super) fn render_calendar_sidebar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// Which lists' and tags' tasks the calendar shows.
+    pub(super) fn render_filters(&self, cx: &mut Context<Self>) -> Div {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let colors = theme.colors();
@@ -304,7 +301,7 @@ impl CalendarView {
             h_flex()
                 .id(id.clone())
                 .debug_selector(move || id.to_string())
-                .h(px(32.))
+                .h(touch_size(px(32.), cx))
                 .px_2()
                 .gap_2()
                 .rounded(px(6.))
@@ -321,6 +318,109 @@ impl CalendarView {
                 )
                 .child(Checkbox::new(box_id).size(px(15.)).accent().toggle_state(checked))
         };
+        v_flex()
+            .gap(px(2.))
+            .child(
+                h_flex()
+                    .id("calendar-filter-all")
+                    .debug_selector(|| "calendar-filter-all".to_owned())
+                    .h(touch_size(px(32.), cx))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.list_hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(strings.all).weight(FontWeight::SEMIBOLD).color(colors.list_text)),
+                    )
+                    .child(radio(self.filter.all))
+                    .on_click(cx.listener(|this, _, _, cx| this.select_all_filter(cx))),
+            )
+            .when(!self.tag_names.is_empty(), |el| {
+                el.child(
+                    check_row("calendar-filter-tags".into(), strings.tags.to_owned(), true, None, all_tags_checked)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all_tags_filter(cx))),
+                )
+                .children(
+                    task_ui::tag_picker::ordered_tag_options(
+                        &self.tags,
+                        &[],
+                        &std::collections::HashSet::new(),
+                    )
+                    .into_iter()
+                    .map(|opt| {
+                        let lower = opt.name.to_lowercase();
+                        let checked = !self.filter.all && self.filter.tags.contains(&lower);
+                        let tag_name = opt.name.clone();
+                        let row_id = SharedString::from(format!("calendar-filter-tag-{}", opt.name));
+                        let box_id = SharedString::from(format!("calendar-filter-tag-{}-box", opt.name));
+                        h_flex()
+                            .id(row_id.clone())
+                            .debug_selector(move || row_id.to_string())
+                            .h(touch_size(px(32.), cx))
+                            .px_2()
+                            .gap_2()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.list_hover))
+                            .child(task_ui::tag_picker::tag_option_label(
+                                &opt,
+                                false,
+                                false,
+                                IconSize::Small,
+                                LabelSize::Default,
+                                cx,
+                            ))
+                            .child(Checkbox::new(box_id).size(px(15.)).accent().toggle_state(checked))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_tag_filter(tag_name.clone(), cx)
+                            }))
+                    }),
+                )
+            })
+            .child(
+                check_row("calendar-filter-lists".into(), strings.lists.to_owned(), true, None, all_lists_checked)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_all_lists_filter(cx))),
+            )
+            .child(
+                check_row(
+                    "calendar-filter-inbox".into(),
+                    strings.inbox.to_owned(),
+                    false,
+                    Some((IconName::Inbox, colors.list_text_muted)),
+                    !self.filter.all && self.filter.lists.contains(&None),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_list_filter(None, cx))),
+            )
+            .children(task_ui::project_picker::active_project_options(&self.lists, None).into_iter().map(|opt| {
+                let list_id = opt.id;
+                let checked = !self.filter.all && self.filter.lists.contains(&Some(list_id));
+                let row_id = SharedString::from(format!("calendar-filter-list-{list_id}"));
+                let box_id = SharedString::from(format!("calendar-filter-list-{list_id}-box"));
+                h_flex()
+                    .id(row_id.clone())
+                    .debug_selector(move || row_id.to_string())
+                    .h(touch_size(px(32.), cx))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.list_hover))
+                    .child(task_ui::project_picker::project_option_label(&opt, false, false, cx))
+                    .child(Checkbox::new(box_id).size(px(15.)).accent().toggle_state(checked))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_list_filter(Some(list_id), cx)))
+            }))
+    }
+
+    pub(super) fn render_calendar_sidebar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors().clone();
         v_scroll(
             "calendar-sidebar-scroll",
             v_flex()
@@ -347,101 +447,7 @@ impl CalendarView {
                 ))
                 .child(Divider::horizontal())
                 .child(
-                    v_flex()
-                        .gap(px(2.))
-                        .child(
-                            h_flex()
-                                .id("calendar-filter-all")
-                                .debug_selector(|| "calendar-filter-all".to_owned())
-                                .h(px(32.))
-                                .px_2()
-                                .gap_2()
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.list_hover))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Label::new(strings.all).weight(FontWeight::SEMIBOLD).color(colors.list_text)),
-                                )
-                                .child(radio(self.filter.all))
-                                .on_click(cx.listener(|this, _, _, cx| this.select_all_filter(cx))),
-                        )
-                        .when(!self.tag_names.is_empty(), |el| {
-                            el.child(
-                                check_row("calendar-filter-tags".into(), strings.tags.to_owned(), true, None, all_tags_checked)
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_all_tags_filter(cx))),
-                            )
-                            .children(
-                                task_ui::tag_picker::ordered_tag_options(
-                                    &self.tags,
-                                    &[],
-                                    &std::collections::HashSet::new(),
-                                )
-                                .into_iter()
-                                .map(|opt| {
-                                    let lower = opt.name.to_lowercase();
-                                    let checked = !self.filter.all && self.filter.tags.contains(&lower);
-                                    let tag_name = opt.name.clone();
-                                    let row_id = SharedString::from(format!("calendar-filter-tag-{}", opt.name));
-                                    let box_id = SharedString::from(format!("calendar-filter-tag-{}-box", opt.name));
-                                    h_flex()
-                                        .id(row_id.clone())
-                                        .debug_selector(move || row_id.to_string())
-                                        .h(px(32.))
-                                        .px_2()
-                                        .gap_2()
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(colors.list_hover))
-                                        .child(task_ui::tag_picker::tag_option_label(
-                                            &opt,
-                                            false,
-                                            false,
-                                            IconSize::Small,
-                                            LabelSize::Default,
-                                            cx,
-                                        ))
-                                        .child(Checkbox::new(box_id).size(px(15.)).accent().toggle_state(checked))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_tag_filter(tag_name.clone(), cx)
-                                        }))
-                                }),
-                            )
-                        })
-                        .child(
-                            check_row("calendar-filter-lists".into(), strings.lists.to_owned(), true, None, all_lists_checked)
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_all_lists_filter(cx))),
-                        )
-                        .child(
-                            check_row(
-                                "calendar-filter-inbox".into(),
-                                strings.inbox.to_owned(),
-                                false,
-                                Some((IconName::Inbox, colors.list_text_muted)),
-                                !self.filter.all && self.filter.lists.contains(&None),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_list_filter(None, cx))),
-                        )
-                        .children(task_ui::project_picker::active_project_options(&self.lists, None).into_iter().map(|opt| {
-                            let list_id = opt.id;
-                            let checked = !self.filter.all && self.filter.lists.contains(&Some(list_id));
-                            let row_id = SharedString::from(format!("calendar-filter-list-{list_id}"));
-                            let box_id = SharedString::from(format!("calendar-filter-list-{list_id}-box"));
-                            h_flex()
-                                .id(row_id.clone())
-                                .debug_selector(move || row_id.to_string())
-                                .h(px(32.))
-                                .px_2()
-                                .gap_2()
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.list_hover))
-                                .child(task_ui::project_picker::project_option_label(&opt, false, false, cx))
-                                .child(Checkbox::new(box_id).size(px(15.)).accent().toggle_state(checked))
-                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_list_filter(Some(list_id), cx)))
-                        })),
+                    self.render_filters(cx),
                 ),
         )
         .flex_none()

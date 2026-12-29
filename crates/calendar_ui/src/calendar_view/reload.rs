@@ -250,6 +250,11 @@ impl CalendarView {
                     if !self.filter.all {
                         tasks.retain(|task| self.filter.matches_with_expanded(task, &expanded_lists));
                     }
+                    self.undated = tasks
+                        .iter()
+                        .filter(|task| !task.is_closed() && !task.is_deleted() && task.due_date.is_none() && task.parent_id.is_none())
+                        .cloned()
+                        .collect();
                     self.sidebar_busy_days.clear();
                     for t in tasks.iter().filter(|t| !t.is_closed() && !t.is_deleted()) {
                         if let Some(due) = t.due_date {
@@ -287,6 +292,8 @@ impl CalendarView {
                         agenda.retain(|(_, items)| !items.is_empty());
                     }
                     self.agenda = agenda;
+                    tasks.retain(|task| task.due_date.is_some() || task.deadline.is_some());
+                    self.tasks = tasks;
                     self.loaded_window = Some(ReloadWindow::Agenda(from));
                 }
                 Err(err) => {
@@ -448,6 +455,7 @@ impl CalendarView {
 
     pub fn set_mode(&mut self, mode: CalendarMode, cx: &mut Context<Self>) {
         self.mode_menu_open = false;
+        self.compact.opened_from = None;
         self.apply_mode(mode, cx);
     }
 
@@ -504,7 +512,9 @@ impl CalendarView {
         self.year_day = None;
         self.open_event = None;
         self.year_scroll = calendar_year::YearScroll::default();
+        self.compact.agenda_start = None;
         self.reload_if_needed(cx);
+        cx.notify();
     }
 
     pub(super) fn select_month(&mut self, year: i32, month: u32, cx: &mut Context<Self>) {
@@ -543,8 +553,10 @@ impl CalendarView {
         self.sidebar_month = None;
         self.year_day = None;
         self.open_event = None;
+        self.compact.agenda_start = None;
         self.close_card(cx);
         self.reload_if_needed(cx);
+        cx.notify();
     }
 
     pub(super) fn new_task_day(&self, today: NaiveDate, cx: &App) -> NaiveDate {

@@ -1,6 +1,7 @@
 use fern_core::{Id, Priority, Task};
 use gpui::FontWeight;
 use ui::prelude::*;
+use ui::BottomSheet;
 
 use crate::i18n;
 
@@ -96,6 +97,7 @@ impl CalendarView {
                     .id(SharedString::from(format!("arrange-group-{tab}-{index}")))
                     .pt_2()
                     .pb_1()
+                    .min_h(touch_size(px(0.), cx))
                     .gap_1()
                     .rounded(px(4.))
                     .cursor_pointer()
@@ -116,7 +118,13 @@ impl CalendarView {
                     .into_any_element(),
             );
             if !collapsed {
-                body.extend(tasks.into_iter().map(|t| self.task_bar(t, None, cx).h(px(20.)).into_any_element()));
+                body.extend(tasks.into_iter().map(|task| {
+                    if crate::touch::active(cx) || self.is_compact() {
+                        self.arrange_row(task, cx).into_any_element()
+                    } else {
+                        self.task_bar(task, None, cx).h(px(20.)).into_any_element()
+                    }
+                }));
             }
         }
         if body.is_empty() {
@@ -132,14 +140,20 @@ impl CalendarView {
         }
         v_flex()
             .id("calendar-arrange")
-            .w(px(240.))
+            .test_id(|| "calendar-arrange".to_owned())
             .flex_none()
-            .h_full()
             .px_3()
-            .pt(crate::title_bar::height(window, cx) + px(4.))
             .gap_2()
-            .border_l_1()
-            .border_color(theme.colors().border_variant)
+            .map(|el| {
+                if self.is_compact() {
+                    return el.w_full().h(BottomSheet::content_height(window));
+                }
+                el.w(px(240.))
+                    .h_full()
+                    .pt(crate::title_bar::height(window, cx) + px(4.))
+                    .border_l_1()
+                    .border_color(theme.colors().border_variant)
+            })
             .child(
                 h_flex()
                     .child(div().flex_1().child(Label::new(strings.arrange_tasks_title).weight(FontWeight::SEMIBOLD)))
@@ -164,5 +178,16 @@ impl CalendarView {
                 .min_h_0(),
             )
             .into_any_element()
+    }
+
+    /// A task that a tap gives a date, where a finger cannot drag it onto one.
+    fn arrange_row(&self, task: &Task, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let id = task.id;
+        let title = if task.title.trim().is_empty() { i18n::t(cx).untitled.to_owned() } else { task.title.clone() };
+        let row = format!("arrange-task-{id}");
+        ListItem::new(SharedString::from(row.clone()))
+            .start_slot(Icon::new(IconName::CalendarPlus).size(IconSize::Small).color(Color::Muted))
+            .child(div().flex_1().min_w_0().test_id(move || row).child(Label::new(title).truncate()))
+            .on_click(cx.listener(move |this, _, window, cx| this.pick_in_details(id, "due", window, cx)))
     }
 }

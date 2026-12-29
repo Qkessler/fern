@@ -353,12 +353,14 @@ impl CalendarView {
         if !self.finish_task_before_navigation(cx) {
             return;
         }
+        let from = (self.mode, self.anchor);
         self.month = calendar::month_start(date);
         self.anchor = date;
         self.selected_day = Some(date);
         self.sidebar_month = None;
         self.open_event = None;
         self.set_mode(mode, cx);
+        self.compact.opened_from = Some(from);
     }
 
     pub(super) fn year_counts(&self, year: i32, today: NaiveDate, cx: &App) -> BTreeMap<NaiveDate, usize> {
@@ -608,7 +610,10 @@ impl CalendarView {
         cx: &mut Context<Self>,
     ) -> Div {
         let size = self.year_size.unwrap_or_else(|| window.viewport_size());
-        let layout = YearLayout::new(size, calendar::week_numbers(cx));
+        let mut layout = YearLayout::new(size, calendar::week_numbers(cx));
+        if self.is_compact() {
+            layout.day_font = (layout.marker_size * 0.65).max(px(8.));
+        }
         let now = cx.background_executor().now();
         if self
             .year_scroll
@@ -804,16 +809,18 @@ impl CalendarView {
                         })),
                 ),
             )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .when(week_numbers, |el| el.child(div().flex_1().min_w_0()))
-                    .children(
-                        calendar::weekday_labels(&strings.weekdays_year, cx)
-                            .map(|label| cell(label.to_owned(), secondary)),
-                    ),
-            )
+            .when(!self.is_compact(), |el| {
+                el.child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .when(week_numbers, |el| el.child(div().flex_1().min_w_0()))
+                        .children(
+                            calendar::weekday_labels(&strings.weekdays_year, cx)
+                                .map(|label| cell(label.to_owned(), secondary)),
+                        ),
+                )
+            })
             .children(calendar::month_grid(month, cx).as_chunks::<7>().0.iter().map(|week| {
                 h_flex()
                     .flex_1()
@@ -910,7 +917,9 @@ impl CalendarView {
                 this.reload(cx);
             }))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if event.click_count() >= 2 {
+                if this.is_compact() {
+                    this.jump_from_year(date, CalendarMode::Month, cx);
+                } else if event.click_count() >= 2 {
                     this.jump_from_year(date, CalendarMode::Week, cx);
                 } else {
                     this.close_card(cx);
@@ -935,7 +944,9 @@ impl CalendarView {
                             .group_hover(cell_group, move |style| style.bg(hovered))
                     })
                     .when(!in_month, |el| el.text_color(colors.text.opacity(0.65)))
-                    .child(ui::LabelText::new(date.day().to_string())),
+                    .when(in_month || !self.is_compact(), |el| {
+                        el.child(ui::LabelText::new(date.day().to_string()))
+                    }),
             )
             .when(is_open, |el| {
                 let bounds = anchor_bounds.clone();
