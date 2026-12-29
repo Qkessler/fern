@@ -687,7 +687,7 @@ impl SettingsWindow {
                             })),
                     ),
             )
-            .child(custom_section)
+            .children(self.host.browser_connection.is_none().then_some(custom_section))
     }
 }
 

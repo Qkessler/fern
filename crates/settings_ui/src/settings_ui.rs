@@ -1,5 +1,6 @@
 //! Host-decoupled Settings window and preference management UI.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use desktop_common::window_chrome::{CsdWindowOptions, WindowDragState, apply_dra
 use desktop_common::ActivePreferences;
 use desktop_sync::subscriptions::{self, DiscoveredCalendar};
 use fern_core::ical::{CalendarKind, CalendarProvider};
+#[cfg(not(target_arch = "wasm32"))]
 use fern_core::store::BackupEntry;
 use fern_core::{Id, Preferences, SmartList, Store};
 use fern_i18n::{self as i18n, CurrentLocale, Locale, Strings};
@@ -24,9 +26,13 @@ use ui::prelude::*;
 use ui::v_scroll;
 
 mod appearance_view;
+#[cfg(not(target_arch = "wasm32"))]
 mod backups;
+#[cfg(not(target_arch = "wasm32"))]
 mod backups_diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
 mod cloud_page;
+#[cfg(not(target_arch = "wasm32"))]
 mod cli;
 mod integrations;
 mod pages;
@@ -101,6 +107,23 @@ pub enum SettingsEvent {
     Dismissed,
 }
 
+impl Page {
+    /// Whether the page only makes sense for an app installed on the device.
+    fn needs_desktop(self) -> bool {
+        match self {
+            Self::Cloud | Self::Integrations | Self::Plugins | Self::Sticky | Self::Shortcuts => true,
+            Self::Features
+            | Self::Notifications
+            | Self::SmartList
+            | Self::DateTime
+            | Self::Appearance
+            | Self::More
+            | Self::Sync
+            | Self::About => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlobalShortcutEntry {
     pub id: &'static str,
@@ -148,12 +171,16 @@ pub type SettingsObserverFn = Rc<dyn Fn(&mut Context<SettingsWindow>) -> Option<
 pub type GlobalShortcutsFn = Rc<dyn Fn(&'static Strings, &App) -> Vec<GlobalShortcutEntry>>;
 pub type SetGlobalHotkeyFn = Rc<dyn Fn(usize, Option<&Keystroke>, &mut App) -> bool>;
 pub type AutoUpdateToggleFn = Rc<dyn Fn(bool, &mut App)>;
+#[cfg(not(target_arch = "wasm32"))]
 pub type CliHost = Arc<dyn Fn(fern_cli_install::Action) -> anyhow::Result<fern_cli_install::Snapshot> + Send + Sync>;
 
 /// Host capabilities injected by `apps/desktop` so `settings_ui` has zero sibling `*_ui`
 /// or OS tray/hotkey/updater dependencies.
 #[derive(Clone)]
 pub struct SettingsHost {
+    /// How a browser page connects to its server, in the place of the desktop's sync settings.
+    /// With it, everything that needs the desktop is left out.
+    pub browser_connection: Option<AnyView>,
     pub plugin_settings_view: AnyView,
     pub close_plugin_page: Rc<dyn Fn(&mut App)>,
     pub handle_plugin_escape: Rc<dyn Fn(&mut App) -> bool>,
@@ -170,6 +197,7 @@ pub struct SettingsHost {
     pub global_shortcuts: GlobalShortcutsFn,
     pub set_global_hotkey: SetGlobalHotkeyFn,
     pub reset_global_hotkeys: Rc<dyn Fn(&mut App)>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub cli: Option<CliHost>,
     pub updater_snapshot: Rc<dyn Fn(&App) -> UpdateSnapshot>,
     pub set_auto_update: AutoUpdateToggleFn,
@@ -188,10 +216,15 @@ impl Render for EmptyHostView {
 }
 
 impl SettingsHost {
-    /// Minimal no-op host suitable for standalone `settings_ui` tests.
+    pub fn in_browser(connection: AnyView, cx: &mut App) -> Self {
+        Self { browser_connection: Some(connection), ..Self::noop(cx) }
+    }
+
+    /// A host that offers nothing beyond the preferences themselves.
     pub fn noop(cx: &mut App) -> Self {
         let plugin_settings_view: AnyView = cx.new(|_| EmptyHostView).into();
         Self {
+            browser_connection: None,
             plugin_settings_view,
             close_plugin_page: Rc::new(|_| {}),
             handle_plugin_escape: Rc::new(|_| false),
@@ -208,6 +241,7 @@ impl SettingsHost {
             global_shortcuts: Rc::new(|_, _| Vec::new()),
             set_global_hotkey: Rc::new(|_, _, _| false),
             reset_global_hotkeys: Rc::new(|_| {}),
+            #[cfg(not(target_arch = "wasm32"))]
             cli: None,
             updater_snapshot: Rc::new(|_| UpdateSnapshot::default()),
             set_auto_update: Rc::new(|_, _| {}),
@@ -219,7 +253,16 @@ impl SettingsHost {
     }
 }
 
+struct NavEntry {
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    page: Page,
+    starts_group: bool,
+}
+
 enum ActiveConfirm {
+    #[cfg(not(target_arch = "wasm32"))]
     RestoreBackup(PathBuf),
     ResetShortcuts,
     SwitchTheme(Arc<Theme>),
@@ -250,6 +293,7 @@ struct SubscriptionSettingsState {
     discover_error: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct BackupSettingsState {
     message: Option<String>,
     auto_backups: Vec<BackupEntry>,
@@ -291,10 +335,13 @@ pub struct SettingsWindow {
     tray: TrayState,
     installed_notes: Option<Rc<ReleaseNotes>>,
     release_notes: Option<Rc<ReleaseNotes>>,
+    #[cfg(not(target_arch = "wasm32"))]
     cloud: cloud_page::CloudSettingsState,
     sync: SyncSettingsState,
     subs: SubscriptionSettingsState,
+    #[cfg(not(target_arch = "wasm32"))]
     cli: cli::CliView,
+    #[cfg(not(target_arch = "wasm32"))]
     backups: BackupSettingsState,
     shortcuts: ShortcutSettingsState,
     themes: ThemeSettingsState,
@@ -372,6 +419,7 @@ impl SettingsWindow {
         let config = store.sync_config().ok().flatten().unwrap_or_default();
         let cached_tags = store.tags().unwrap_or_default();
         let cached_lists = store.lists().unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
         let schema_version = store.schema_version().unwrap_or(fern_core::SCHEMA_VERSION);
         let sound_enabled = desktop_common::sound::enabled(&store);
         let tray = (host.tray_state)(&store, cx);
@@ -399,10 +447,12 @@ impl SettingsWindow {
         let sync_passphrase = field(i18n::t(cx).sync_passphrase_placeholder, config.passphrase, true, cx);
         let sync_access_client_id = field("", config.access_client_id, false, cx);
         let sync_access_client_secret = field("", config.access_client_secret, true, cx);
+        #[cfg(not(target_arch = "wasm32"))]
         let cloud = cloud_page::CloudSettingsState::new(cx);
         let updates = (host.observe_updater)(cx);
         let feeds = subscriptions::feeds(cx).map(|feeds| cx.observe(&feeds, |_, _, cx| cx.notify()));
         let tray_sub = (host.observe_tray)(cx);
+        #[cfg(not(target_arch = "wasm32"))]
         cx.observe_global::<desktop_common::sync::LiveCloudSnapshot>(|this, cx| {
             if cx.global::<desktop_common::sync::LiveCloudSnapshot>().0.realtime
                 == desktop_common::sync::RealtimeStatus::SessionExpired
@@ -412,6 +462,7 @@ impl SettingsWindow {
             cx.notify();
         })
         .detach();
+        #[cfg(not(target_arch = "wasm32"))]
         cx.observe_global::<desktop_sync::LiveSyncStatus>(|this, cx| {
             if this.page == Page::Cloud {
                 cx.notify();
@@ -461,6 +512,7 @@ impl SettingsWindow {
         )
         .detach();
         let installed_notes = release_notes::installed(&store).map(Rc::new);
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut this = Self {
             store,
             host,
@@ -480,6 +532,7 @@ impl SettingsWindow {
             tray,
             installed_notes,
             release_notes: None,
+            #[cfg(not(target_arch = "wasm32"))]
             cloud,
             sync: SyncSettingsState {
                 server: sync_server,
@@ -503,7 +556,9 @@ impl SettingsWindow {
                 discovered: Vec::new(),
                 discover_error: None,
             },
+            #[cfg(not(target_arch = "wasm32"))]
             cli: cli::CliView::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             backups: BackupSettingsState {
                 message: None,
                 auto_backups: Vec::new(),
@@ -527,6 +582,7 @@ impl SettingsWindow {
             _feeds: feeds,
             _tray: tray_sub,
         };
+        #[cfg(not(target_arch = "wasm32"))]
         this.refresh_auto_backups(cx);
         this
     }
@@ -592,6 +648,7 @@ impl SettingsWindow {
             this.sync.passphrase.update(cx, |input, cx| {
                 input.set_placeholder(strings.sync_passphrase_placeholder, cx);
             });
+            #[cfg(not(target_arch = "wasm32"))]
             this.cloud.refresh_placeholders(strings, cx);
             this.subs.name.update(cx, |input, cx| {
                 input.set_placeholder(strings.subscription_name_placeholder, cx);
@@ -652,7 +709,12 @@ impl SettingsWindow {
         }
     }
 
+    fn offers(&self, page: Page) -> bool {
+        self.host.browser_connection.is_none() || !page.needs_desktop()
+    }
+
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let page = if self.offers(page) { page } else { Page::default() };
         let changed = self.page != page;
         if changed && self.page == Page::Sync {
             self.flush_sync_save(cx);
@@ -661,6 +723,7 @@ impl SettingsWindow {
             (self.host.close_plugin_page)(cx);
         }
         if changed {
+            #[cfg(not(target_arch = "wasm32"))]
             self.cloud.close_mcp_guide();
             self.page_scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -671,10 +734,12 @@ impl SettingsWindow {
         self.shortcuts.recording = None;
         self.shortcuts.rejected = false;
         self.themes.save_error = None;
+        #[cfg(not(target_arch = "wasm32"))]
         if page == Page::About {
             self.cli_action(fern_cli_install::Action::Inspect, cx);
             self.refresh_auto_backups(cx);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if matches!(page, Page::Cloud | Page::Sync) {
             self.load_cloud_details_if_signed_in(cx);
         }
@@ -725,8 +790,7 @@ impl SettingsWindow {
             self.subs.form = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
-        } else if self.cloud.mcp_expanded {
-            self.cloud.close_mcp_guide();
+        } else if self.close_cloud_guide() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         } else if self.page == Page::Plugins && (self.host.handle_plugin_escape)(cx) {
@@ -735,6 +799,18 @@ impl SettingsWindow {
         } else {
             self.close(window, cx);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_cloud_guide(&mut self) -> bool {
+        let was_open = self.cloud.mcp_expanded;
+        self.cloud.close_mcp_guide();
+        was_open
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn close_cloud_guide(&mut self) -> bool {
+        false
     }
 
     fn set_menu(&mut self, menu: Option<Menu>, cx: &mut Context<Self>) {
@@ -828,7 +904,7 @@ impl SettingsWindow {
         cx.refresh_windows();
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub fn dev_open(&mut self, spec: &str, cx: &mut Context<Self>) {
         let (page, menu) = spec.split_once('>').unwrap_or((spec, ""));
         if let Some(path) = menu.strip_prefix("import:") {
@@ -884,6 +960,34 @@ impl SettingsWindow {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
     }
 
+    fn nav_entries(&self, strings: &'static Strings) -> Vec<NavEntry> {
+        let [smart_list, date_time, appearance, more, shortcuts, about] = strings.settings_pages;
+        [
+            ("settings-features", IconName::LayoutGrid, strings.features, Page::Features),
+            ("settings-smart-list", IconName::Funnel, smart_list, Page::SmartList),
+            ("settings-notifications", IconName::Bell, strings.notifications_page, Page::Notifications),
+            ("settings-date-time", IconName::Clock, date_time, Page::DateTime),
+            ("settings-appearance", IconName::PaintRoller, appearance, Page::Appearance),
+            ("settings-more", IconName::ToggleRight, more, Page::More),
+            ("settings-sticky", IconName::FileText, strings.sticky_notes, Page::Sticky),
+            ("settings-sync", IconName::RefreshCw, strings.data_and_sync, Page::Sync),
+            ("settings-integrations", IconName::CalendarDays, strings.integrations, Page::Integrations),
+            ("settings-plugins", IconName::Code, strings.plugins, Page::Plugins),
+            ("settings-shortcuts", IconName::Keyboard, shortcuts, Page::Shortcuts),
+            ("settings-about", IconName::Info, about, Page::About),
+        ]
+        .into_iter()
+        .filter(|(_, _, _, page)| self.offers(*page))
+        .map(|(id, icon, label, page)| NavEntry {
+            id,
+            icon,
+            label,
+            page,
+            starts_group: matches!(page, Page::Shortcuts | Page::About),
+        })
+        .collect()
+    }
+
     fn render_nav(
         &self,
         chrome: SettingsChrome,
@@ -910,10 +1014,6 @@ impl SettingsWindow {
                 .toggle_state(selected)
                 .start_slot(Icon::new(icon).color(Color::Icon))
                 .child(Label::new(label).truncate())
-        };
-        let page = |id, icon, index: usize, target: Page| {
-            item(id, icon, strings.settings_pages[index], self.page == target)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_page(target, cx)))
         };
         let cloud_meta = self.store.cloud_meta().ok().flatten();
         let signed_in = cloud_meta.is_some();
@@ -1052,50 +1152,23 @@ impl SettingsWindow {
                             nav.child(card)
                                 .child(div().px_1().pb_1p5().child(Divider::horizontal()))
                         })
-                        .child(
-                            item("settings-features", IconName::LayoutGrid, strings.features, self.page == Page::Features)
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Features, cx))),
-                        )
-                        .child(page("settings-smart-list", IconName::Funnel, 0, Page::SmartList))
-                        .child(
-                            item("settings-notifications", IconName::Bell, strings.notifications_page, self.page == Page::Notifications)
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Notifications, cx))),
-                        )
-                        .child(page("settings-date-time", IconName::Clock, 1, Page::DateTime))
-                        .child(page("settings-appearance", IconName::PaintRoller, 2, Page::Appearance))
-                        .child(page("settings-more", IconName::ToggleRight, 3, Page::More))
-                        .child(
-                            item("settings-sticky", IconName::FileText, strings.sticky_notes, self.page == Page::Sticky)
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Sticky, cx))),
-                        )
-                        .child(
-                            div().flex_none().debug_selector(|| "settings-sync".to_owned()).child(
-                                item(
-                                    "settings-sync",
-                                    IconName::RefreshCw,
-                                    strings.data_and_sync,
-                                    self.page == Page::Sync || (self.page == Page::Cloud && !signed_in),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Sync, cx))),
-                            ),
-                        )
-                        .child(
-                            item("settings-integrations", IconName::CalendarDays, strings.integrations, self.page == Page::Integrations)
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Integrations, cx))),
-                        )
-                        .child(
-                            item("settings-plugins", IconName::Code, strings.plugins, self.page == Page::Plugins)
-                                .end_slot(Chip::new(strings.beta_badge, cx.theme().status().warning))
-                                .on_click(cx.listener(|this, _, _, cx| this.set_page(Page::Plugins, cx))),
-                        )
-                        .child(div().h(px(12.)))
-                        .child(
+                        .children(self.nav_entries(strings).into_iter().map(|entry| {
+                            let target = entry.page;
+                            let selected = self.page == target
+                                || (target == Page::Sync && self.page == Page::Cloud && !signed_in);
                             div()
-                                .debug_selector(|| "settings-shortcuts".to_owned())
-                                .child(page("settings-shortcuts", IconName::Keyboard, 4, Page::Shortcuts)),
-                        )
-                        .child(div().h(px(12.)))
-                        .child(page("settings-about", IconName::Info, 5, Page::About)),
+                                .flex_none()
+                                .when(entry.starts_group, |el| el.pt(px(14.)))
+                                .child(
+                                    div().test_id(move || entry.id.to_owned()).child(
+                                        item(entry.id, entry.icon, entry.label, selected)
+                                            .when(target == Page::Plugins, |item| {
+                                                item.end_slot(Chip::new(strings.beta_badge, cx.theme().status().warning))
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| this.set_page(target, cx))),
+                                    ),
+                                )
+                        })),
                 )
                 .flex_1()
                 .min_h_0(),
@@ -1266,15 +1339,17 @@ impl Render for SettingsWindow {
         };
         let chrome = SettingsChrome::for_window(window, cx);
         let overlays = (self.host.render_plugin_overlays)(window, cx);
-        let root = h_flex()
+        let root = h_flex();
+        #[cfg(not(target_arch = "wasm32"))]
+        let root = root.when(matches!(self.page, Page::Sync | Page::Cloud), |root| {
+            root.on_key_down(cx.listener(|this, event, window, cx| this.handle_cloud_key(event, window, cx)))
+        });
+        let root = root
             .child(desktop_common::touch::track_input(window, cx))
             .id("settings-window")
             .track_focus(&self.focus_handle)
             .tab_group()
             .key_context("Settings")
-            .when(matches!(self.page, Page::Sync | Page::Cloud), |root| {
-                root.on_key_down(cx.listener(|this, event, window, cx| this.handle_cloud_key(event, window, cx)))
-            })
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 this.handle_shortcut_key_down(event, cx);
             }))
@@ -1367,5 +1442,7 @@ fn has_left_close_button(cx: &App) -> bool {
     }
 }
 
+#[cfg(test)]
+mod browser_tests;
 #[cfg(test)]
 mod tests;

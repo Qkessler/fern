@@ -2,13 +2,16 @@ use std::rc::Rc;
 
 use chrono::Datelike as _;
 use desktop_common::i18n::{self, Locale};
+#[cfg(not(target_arch = "wasm32"))]
 use desktop_common::text_input::TextInput;
 use desktop_common::{calendar, paths, release_notes};
 use fern_core::{
     DURATIONS, DateFormat, DefaultDate, Priority, SmartList, Visibility, WEEK_STARTS,
     format_minutes,
 };
-use gpui::{Div, Entity, Focusable as _, FontWeight, Hsla, Stateful};
+#[cfg(not(target_arch = "wasm32"))]
+use gpui::Entity;
+use gpui::{Div, Focusable as _, FontWeight, Hsla, Stateful};
 use task_ui::due_picker::{self, CustomReminder, ReminderUnit};
 use ui::prelude::*;
 use ui::{ConfirmDialog, Placement, PopoverAttachment, VerticalScrollbar, popover, v_scroll};
@@ -41,6 +44,7 @@ impl SettingsWindow {
         let confirm = self.confirm.as_ref()?;
         let strings = i18n::t(cx);
         match confirm {
+            #[cfg(not(target_arch = "wasm32"))]
             ActiveConfirm::RestoreBackup(path) => {
                 let filename = path
                     .file_name()
@@ -761,7 +765,7 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn render_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_page(&self, #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let body = v_flex()
             .id("settings-page")
             .debug_selector(|| "settings-page".to_owned())
@@ -773,14 +777,23 @@ impl SettingsWindow {
             .pb_6()
             .gap_4();
         let page = match self.page {
+            #[cfg(not(target_arch = "wasm32"))]
             Page::Cloud => self.render_cloud_page(body, window, cx),
+            #[cfg(target_arch = "wasm32")]
+            Page::Cloud => body.into_any_element(),
             Page::SmartList => self.render_smart_list_page(body, cx),
             Page::DateTime => self.render_date_time_page(body, cx),
             Page::Appearance => body.child(self.render_appearance(cx)).into_any_element(),
             Page::More => self.render_more_page(body, cx),
             Page::Notifications => self.render_notifications_page(body, cx),
             Page::Features => self.render_features_page(body, cx),
-            Page::Sync => self.render_sync_page(body, window, cx),
+            Page::Sync => match &self.host.browser_connection {
+                Some(connection) => body.child(connection.clone()).into_any_element(),
+                #[cfg(not(target_arch = "wasm32"))]
+                None => self.render_sync_page(body, window, cx),
+                #[cfg(target_arch = "wasm32")]
+                None => body.into_any_element(),
+            },
             Page::Integrations => body.children(self.render_integrations(cx)).into_any_element(),
             Page::Plugins => {
                 return div()
@@ -1291,7 +1304,8 @@ impl SettingsWindow {
                 cx,
             )
         });
-        let body = body.child(page_title(strings.notifications_page)).child(
+        let in_browser = self.host.browser_connection.is_some();
+        let body = body.child(page_title(strings.notifications_page)).when(!in_browser, |body| body.child(
             page_group(colors.surface_background).children(
                 strings
                     .notification_items
@@ -1331,7 +1345,7 @@ impl SettingsWindow {
                     })
                     .collect::<Vec<_>>(),
             ),
-        );
+        ));
         let sound_enabled = self.sound_enabled;
         let body = body.child(
             page_group(colors.surface_background).child(
@@ -1359,6 +1373,9 @@ impl SettingsWindow {
                     })),
             ),
         );
+        if in_browser {
+            return body.into_any_element();
+        }
         let enabled = self.tray.minimize_to_tray;
         let topmost = self.tray.always_on_top;
         let hide_dock = self.tray.hide_dock_icon;
@@ -1543,6 +1560,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn render_sync_page(
         &self,
         body: Stateful<Div>,
@@ -1738,7 +1756,24 @@ impl SettingsWindow {
                 .child(row(strings.license, "AGPL-3.0-or-later")),
         )
         .children(self.render_updates(cx))
-        .children(self.render_cli(cx))
+        .map(|body| self.render_device_data(body, cx))
+        .into_any_element()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn render_device_data(&self, body: Stateful<Div>, _: &mut Context<Self>) -> Stateful<Div> {
+        body
+    }
+
+    /// The command line tool, backups and diagnostics, which need the device's files.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render_device_data(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        if self.host.browser_connection.is_some() {
+            return body;
+        }
+        let strings = i18n::t(cx);
+        let colors = cx.theme().colors().clone();
+        body.children(self.render_cli(cx))
         .child(
             v_flex()
                 .child(page_title(strings.backup_restore))
@@ -1792,7 +1827,6 @@ impl SettingsWindow {
         )
         .child(self.render_auto_backups(cx))
         .child(self.render_diagnostics(cx))
-        .into_any_element()
     }
 }
 

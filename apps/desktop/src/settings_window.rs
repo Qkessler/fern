@@ -25,6 +25,7 @@ fn build_host_with_plugins(
     let ps_escape = plugin_settings.clone();
     let ps_logs = plugin_settings.clone();
     let host = SettingsHost {
+        browser_connection: None,
         plugin_settings_view: plugin_settings.clone().into(),
         close_plugin_page: Rc::new(move |cx| {
             ps_close.update(cx, |view, cx| view.close_plugin_page(cx));
