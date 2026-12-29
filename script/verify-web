@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Builds the web app with test hooks and runs the browser scenarios in apps/web/e2e/scenarios.
+#   script/verify-web [--no-build] [--screenshots <dir>] [filter...]
+# A filter is part of a "scenario/size/theme" name, such as "tasks", "phone" or "tasks/desktop/dark".
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$root/target/web-e2e"
+build=true
+arguments=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-build) build=false; shift ;;
+    --screenshots) arguments+=(--screenshots "$2"); shift 2 ;;
+    *) arguments+=("$1"); shift ;;
+  esac
+done
+
+mkdir -p "$work"
+if $build; then
+  "$root/script/web-build" --test-hooks --out "$work/dist"
+fi
+rm -f "$work"/showcase.db*
+(cd "$root" && cargo run --quiet --locked -p fern_core --example seed_showcase -- "$work/showcase.db")
+
+if ! (cd "$root/apps/web/e2e" && node -e 'require.resolve("playwright")' 2>/dev/null); then
+  (cd "$root/apps/web/e2e" && npm ci --ignore-scripts --no-audit --no-fund && npx playwright install chromium)
+fi
+rm -f "$work"/screenshots/*-failed.png
+exec node "$root/apps/web/e2e/run.mjs" --dist "$work/dist" --seed "$work/showcase.db" \
+  --screenshots "$work/screenshots" ${arguments[@]+"${arguments[@]}"}

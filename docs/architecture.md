@@ -40,6 +40,7 @@ apps/
                          quick add window, reminders, global hotkeys, tray, updater, user themes)
   cli/                   fern-cli — CLI for tasks and notes (JSON output, typed errors, IPC reload)
   server/                fern-server — self-hosted HTTP sync server (Protocol v3)
+  web/                   fern_web — thin browser shell for wasm32 (page, storage, test hooks)
 ```
 
 ## Crate Boundaries
@@ -88,6 +89,15 @@ Devices can stay 100% local, sync through **Fern Cloud**, or sync through a self
 - Plugins live in `<FERN_DATA_DIR>/plugins/<plugin_id>/` and execute inside isolated `rquickjs` (QuickJS-NG, ES2022) runtimes on a dedicated worker thread (`crates/plugins/`).
 - Capabilities are deny-by-default and verified against a manifest SHA-256 hash; outbound HTTP requests enforce host allowlists and SSRF/egress rules.
 - Plugins never render HTML or access a DOM. Views return declarative `UiNode` trees mapped 1-to-1 to native GPUI elements in `crates/plugin_ui/`. See [plugins/README.md](plugins/README.md).
+
+## Web app
+
+`apps/web` mounts the shared views in a browser through GPUI's web platform (WebGPU, with WebGL2 as the fallback). `app.rs` installs the globals and opens the window, `shell.rs` is the root view, `storage.rs` decides where the data comes from and `page.rs` drives the HTML loading and error states in `apps/web/page`. Data is in memory only for now. Natively the crate compiles to a stub, so workspace commands keep working.
+
+- **Tools:** the `wasm32-unknown-unknown` target, a `wasm-bindgen` CLI of exactly the version in `Cargo.lock`, `wasm-opt` from Binaryen (release builds only), and a `clang` that can target wasm32 for the bundled SQLite. `script/web-deps` installs pinned, checksum-verified copies of all of them for the current user, in `~/.cache/fern-web-tools` or `$FERN_WEB_TOOLS`.
+- **Build:** `script/web-build` writes `dist/web`: `index.html`, which must not be cached, and `app-<hash>/`, which can be cached forever.
+- **Verify:** `script/verify-web [filter...]` builds with the `test-hooks` feature, serves the result on `127.0.0.1` and runs `apps/web/e2e/scenarios` in headless Chromium at phone, tablet and desktop sizes in both themes. The first run installs Playwright and its Chromium. Any panic, page error or console error fails the run. Screenshots go to `target/web-e2e/screenshots`.
+- **Test hooks:** `window.__fernTest` lists the visible named elements with their bounds and returns the language and a snapshot of the store. It is read-only: scenarios act through real taps and keys. Name an element with `ui::TestId::test_id`, which also works with `debug_bounds` in native tests. Release builds leave the feature off.
 
 ## Conventions
 

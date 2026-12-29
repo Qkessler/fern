@@ -8,6 +8,8 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+# Features that must never be on by default, because they expose internals to tests.
+TEST_FEATURES = {"test-hooks"}
 HEADLESS = {"fern_core", "fern_cli", "fern_cli_install", "fern_server", "plugins"}
 # task_ui supplies shared controls. The Tasks screen embeds the Summary view.
 FEATURE_EDGES = {("todo_ui", "summary_ui")}
@@ -29,9 +31,19 @@ def check(packages):
         for feature, flags in manifest.get("features", {}).items():
             if "gpui/test-support" in flags or "gpui?/test-support" in flags:
                 errors.append(f"{name} feature {feature} enables gpui/test-support")
+        pending, enabled = ["default"], set()
+        while pending:
+            feature = pending.pop()
+            if feature not in enabled:
+                enabled.add(feature)
+                pending.extend(manifest.get("features", {}).get(feature, []))
+        if any(feature.split("/")[-1] in TEST_FEATURES for feature in enabled):
+            errors.append(f"{name} enables a test feature by default")
         for dep in package["dependencies"]:
             if dep["kind"] == "dev":
                 continue
+            if TEST_FEATURES & set(dep["features"]):
+                errors.append(f"{name} enables a test feature of {dep['name']}")
             target = dep["name"]
             if target == "gpui" and "test-support" in dep["features"]:
                 errors.append(f"{name} enables gpui/test-support outside dev-dependencies")
