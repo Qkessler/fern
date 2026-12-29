@@ -1,0 +1,88 @@
+//! A second device for sync tests: one store on disk, driven from the command line. Prints JSON.
+//!
+//! ```text
+//! export FERN_PEER_URL=http://127.0.0.1:8650 FERN_PEER_TOKEN=<token> FERN_PEER_PASSPHRASE=<optional>
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db sync
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db add "Buy milk"
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db complete <task id>
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db list
+//! ```
+
+use anyhow::{Context as _, Result, bail, ensure};
+use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
+use fern_core::sync::SyncConfig;
+use fern_core::{Store, Task};
+use serde_json::{Value, json};
+
+const USAGE: &str = "\
+usage: sync_peer --data FILE COMMAND
+
+commands:
+  sync             exchange changes with the server
+  add TITLE        add a task to the Inbox
+  complete ID      complete a task
+  list             list every task
+
+environment variables for sync:
+  FERN_PEER_URL                   server address (required)
+  FERN_PEER_TOKEN                 sync token (required)
+  FERN_PEER_PASSPHRASE            encryption passphrase
+  FERN_PEER_ACCESS_CLIENT_ID      Cloudflare Access service token
+  FERN_PEER_ACCESS_CLIENT_SECRET";
+
+fn main() -> Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let ["--data", path, command @ ..] = arguments.as_slice() else {
+        bail!("{USAGE}");
+    };
+    let store = Store::open(path).with_context(|| format!("can't open {path}"))?;
+    let answer = match command {
+        ["sync"] => sync(&store)?,
+        ["add", title] => task_json(&store.add_task(title)?),
+        ["complete", id] => complete(&store, id)?,
+        ["list"] => store.tasks()?.iter().map(task_json).collect(),
+        _ => bail!("{USAGE}"),
+    };
+    println!("{answer}");
+    Ok(())
+}
+
+fn sync(store: &Store) -> Result<Value> {
+    let config = SyncConfig {
+        server: variable("FERN_PEER_URL"),
+        token: variable("FERN_PEER_TOKEN"),
+        passphrase: variable("FERN_PEER_PASSPHRASE"),
+        access_client_id: variable("FERN_PEER_ACCESS_CLIENT_ID"),
+        access_client_secret: variable("FERN_PEER_ACCESS_CLIENT_SECRET"),
+    };
+    ensure!(config.is_configured(), "set FERN_PEER_URL and FERN_PEER_TOKEN");
+    store.set_sync_config(&config)?;
+    let key = store.sync_passphrase_key()?;
+    let post = |body: &Value| desktop_sync::sync::post(&config, body);
+    let outcome = run_sync_exchange(store, SyncPeer::SelfHosted, key.as_ref(), post, |_| true)?
+        .context("the exchange was cancelled")?;
+    Ok(json!({ "applied": outcome.applied, "conflicts_preserved": outcome.conflicts_preserved }))
+}
+
+fn complete(store: &Store, argument: &str) -> Result<Value> {
+    let task_id = argument.parse().with_context(|| format!("{argument} is not a task id"))?;
+    ensure!(store.task(task_id)?.is_some(), "there is no task {task_id}");
+    store.complete(task_id, true)?;
+    let task = store.task(task_id)?.context("the task is gone")?;
+    Ok(task_json(&task))
+}
+
+fn task_json(task: &Task) -> Value {
+    json!({
+        "id": task.id.to_string(),
+        "title": task.title,
+        "notes": task.notes,
+        "completed": task.completed_at.is_some(),
+        "deleted": task.deleted_at.is_some(),
+    })
+}
+
+fn variable(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
