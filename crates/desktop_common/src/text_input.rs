@@ -283,10 +283,12 @@ impl TextInput {
     pub fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
         self.is_selecting = false;
+        // A browser shows what the clipboard holds only once the user has chosen to paste.
         let can_paste = !self.read_only
-            && cx
-                .read_from_clipboard()
-                .is_some_and(|item| clipboard_paste_payload(item, self.intercept_image_paste).is_some());
+            && (cfg!(target_arch = "wasm32")
+                || cx
+                    .read_from_clipboard()
+                    .is_some_and(|item| clipboard_paste_payload(item, self.intercept_image_paste).is_some()));
         self.context_menu = Some(ContextMenuState { position, can_paste });
         cx.notify();
     }
@@ -934,8 +936,28 @@ impl TextInput {
             return;
         }
         let Some(item) = cx.read_from_clipboard() else {
+            #[cfg(target_arch = "wasm32")]
+            self.paste_when_allowed(window, cx);
             return;
         };
+        self.paste_item(item, window, cx);
+    }
+
+    /// Outside a paste shortcut the browser first asks the user, and answers later.
+    #[cfg(target_arch = "wasm32")]
+    fn paste_when_allowed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = cx.read_from_clipboard_async();
+        cx.spawn_in(window, async move |this, cx| match read.await {
+            Ok(Some(item)) => {
+                this.update_in(cx, |this, window, cx| this.paste_item(item, window, cx)).ok();
+            }
+            Ok(None) => {}
+            Err(error) => crate::logging::log_warn("clipboard", format!("cannot paste: {error:?}")),
+        })
+        .detach();
+    }
+
+    fn paste_item(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
         let Some(payload) = clipboard_paste_payload(item, self.intercept_image_paste) else {
             return;
         };
