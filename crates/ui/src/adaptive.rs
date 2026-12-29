@@ -3,7 +3,7 @@
 
 use gpui::{
     App, Bounds, Global, IntoElement, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Styled, TouchPhase, Window, canvas, px,
+    MouseUpEvent, Pixels, PlatformInput, ScrollWheelEvent, Styled, TouchPhase, Window, canvas, point, px,
 };
 
 /// The smallest side of anything a finger has to hit.
@@ -149,6 +149,11 @@ pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
                     note_mouse(window, cx);
                 }
             });
+            window.on_mouse_event(|_: &MouseUpEvent, phase, window, cx| {
+                if phase.capture() && window.last_input_was_touch() {
+                    window.defer(cx, lift_finger);
+                }
+            });
             window.on_mouse_event(|event: &LongPressEvent, phase, window, cx| {
                 // The capture phase comes before tooltips, which would also claim the press.
                 if !phase.capture() || event.phase != TouchPhase::Started || window.default_prevented() {
@@ -170,6 +175,14 @@ fn note_mouse(window: &Window, cx: &mut App) {
     if !cx.try_global::<CurrentInput>().is_some_and(|current| current.synthesizing) {
         mode.set(cx);
     }
+}
+
+/// A lifted finger points at nothing, but GPUI keeps highlighting what is where it was, also on the
+/// next screen. An empty scroll moves GPUI's pointer and leaves the last input a touch.
+fn lift_finger(window: &mut Window, cx: &mut App) {
+    let nowhere = ScrollWheelEvent { position: point(px(-1.), px(-1.)), ..Default::default() };
+    window.dispatch_event(PlatformInput::ScrollWheel(nowhere), cx);
+    window.refresh();
 }
 
 /// Clicks `position` without counting as a mouse in use.
@@ -312,6 +325,15 @@ mod tests {
         cx.simulate_resize(size(px(390.), px(844.)));
         cx.run_until_parked();
         (right_clicks, cx)
+    }
+
+    #[gpui::test]
+    fn a_lifted_finger_hovers_over_nothing(cx: &mut TestAppContext) {
+        let (_, cx) = root(cx);
+        touch(cx, TouchPhase::Started);
+        touch(cx, TouchPhase::Ended);
+        assert!(cx.update(|window, _| window.mouse_position().x < px(0.)));
+        assert!(cx.update(|window, _| window.last_input_was_touch()));
     }
 
     #[gpui::test]

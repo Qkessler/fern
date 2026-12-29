@@ -1,7 +1,8 @@
 use gpui::{AnyView, App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, px};
 use theme::ActiveTheme;
 
-/// A small text tooltip. Use with `.tooltip(Tooltip::text("…"))` on a stateful element.
+/// A small text tooltip for the mouse. A finger's tap would leave it hanging.
+/// Use with `.tooltip(Tooltip::text("…"))` on a stateful element.
 pub struct Tooltip {
     text: SharedString,
 }
@@ -15,6 +16,9 @@ impl Tooltip {
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.last_input_was_touch() {
+            return gpui::Empty.into_any_element();
+        }
         let colors = cx.theme().colors();
         let phase = crate::motion::enter("tooltip", crate::motion::MICRO, window, cx);
         div()
@@ -33,6 +37,7 @@ impl Render for Tooltip {
             .text_color(colors.text)
             .text_size(px(12.))
             .child(self.text.clone())
+            .into_any_element()
     }
 }
 
@@ -63,6 +68,18 @@ fn long_tooltip_wraps_inside_the_viewport(cx: &mut gpui::TestAppContext) {
         assert!(bounds.size.width <= px(304.));
         assert!(bounds.size.height > one_line);
     }
+    cx.update(|window, cx| {
+        let touch = gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase: gpui::TouchPhase::Started,
+            position: Default::default(),
+            predicted_position: None,
+            force: None,
+        };
+        window.dispatch_event(gpui::PlatformInput::Touch(touch), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip").is_none(), "a finger gets no tooltips");
 }
 
 /// Which side of its element a `with_tip` tooltip shows on.
