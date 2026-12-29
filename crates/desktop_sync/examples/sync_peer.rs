@@ -9,14 +9,19 @@
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db list
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db focus "Read" 25
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db sessions
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db add-habit "Drink water"
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db check-in <habit id>
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db list-habits
 //! ```
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use chrono::Local;
 use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
-use fern_core::sync::SyncConfig;
 use fern_core::focus::FocusSession;
+use fern_core::habit::Habit;
+use fern_core::sync::SyncConfig;
 use fern_core::{Id, Store, Task};
 use serde_json::{Value, json};
 
@@ -31,6 +36,9 @@ commands:
   list             list every task
   focus TITLE MIN  record a focus session that ends now
   sessions         list every focus session
+  add-habit NAME   add a daily habit
+  check-in ID      check in a habit for today
+  list-habits      list every habit with the days it was done on
 
 environment variables for sync:
   FERN_PEER_URL                   server address (required)
@@ -54,6 +62,12 @@ fn main() -> Result<()> {
         ["list"] => store.tasks()?.iter().map(task_json).collect(),
         ["focus", title, minutes] => record_focus(&store, title, minutes)?,
         ["sessions"] => store.focus_sessions()?.iter().map(session_json).collect(),
+        ["add-habit", name] => habit_json(&store, &store.add_habit(name)?)?,
+        ["check-in", id] => check_in(&store, id)?,
+        ["list-habits"] => {
+            let habits = store.habits()?;
+            habits.iter().map(|habit| habit_json(&store, habit)).collect::<Result<_>>()?
+        }
         _ => bail!("{USAGE}"),
     };
     println!("{answer}");
@@ -109,6 +123,23 @@ fn task_json(task: &Task) -> Value {
         "completed": task.completed_at.is_some(),
         "deleted": task.deleted_at.is_some(),
     })
+}
+
+fn check_in(store: &Store, argument: &str) -> Result<Value> {
+    let habit_id: Id = argument.parse().with_context(|| format!("{argument} is not a habit id"))?;
+    let habits = store.habits()?;
+    let habit = habits.iter().find(|habit| habit.id == habit_id).with_context(|| format!("there is no habit {habit_id}"))?;
+    let today = Local::now().date_naive();
+    if !store.checkins(habit_id)?.contains(&today) {
+        store.toggle_checkin(habit_id, today)?;
+    }
+    habit_json(store, habit)
+}
+
+fn habit_json(store: &Store, habit: &Habit) -> Result<Value> {
+    let mut done: Vec<String> = store.checkins(habit.id)?.iter().map(ToString::to_string).collect();
+    done.sort();
+    Ok(json!({ "id": habit.id.to_string(), "name": habit.name, "done": done }))
 }
 
 fn variable(name: &str) -> String {
