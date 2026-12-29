@@ -149,6 +149,7 @@ fn snapshot(store: &Store) -> anyhow::Result<Value> {
         "focusTimers": focus_timers,
         "habits": habits,
         "countdowns": countdowns,
+        "birthDate": store.setting("life_clock_birth_date")?,
     }))
 }
 
