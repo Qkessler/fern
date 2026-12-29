@@ -10,7 +10,7 @@ use fern_core::summary::{Field, GroupKey, Period, SummaryGroup, SummaryOptions};
 use fern_core::{List, Priority, Store, Task};
 use gpui::{ClipboardItem, Entity, FocusHandle, Focusable as _, FontWeight};
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, popover};
+use ui::{InputMode, Placement, PopoverAttachment, popover};
 
 use crate::actions as md;
 use crate::calendar;
@@ -23,6 +23,9 @@ mod summary_fields;
 
 /// What picking a dropdown option does.
 type Pick = Box<dyn Fn(&mut SummaryView, &mut Window, &mut Context<SummaryView>)>;
+
+/// A browser has no folder to save a PDF or an image to, which leaves only the email of "Save as".
+const SAVES_FILES: bool = !cfg!(target_family = "wasm");
 
 /// The open dropdown, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +345,7 @@ impl SummaryView {
         let start = field(strings.summary_start, first, cx);
         let end = field(strings.summary_end, last, cx);
         window.focus(&start.focus_handle(cx), cx);
+        crate::touch_keyboard::request(window, cx);
         self.menu = None;
         self.custom = Some((start, end));
         cx.notify();
@@ -367,6 +371,7 @@ impl SummaryView {
         })
         .detach();
         window.focus(&input.focus_handle(cx), cx);
+        crate::touch_keyboard::request(window, cx);
         self.naming = Some(input);
         cx.notify();
     }
@@ -427,6 +432,14 @@ impl SummaryView {
         } else if self.naming.take().is_some() || self.custom.take().is_some() {
             self.pending_focus = true;
             true
+        } else if self.editing && InputMode::of(cx).is_touch() {
+            self.editing = false;
+            self.pending_focus = true;
+            if !self.has_manual_edits(cx) {
+                self.editor = None;
+                self.editor_initial.clear();
+            }
+            true
         } else {
             false
         };
@@ -451,6 +464,12 @@ impl SummaryView {
             })
             .ok();
         }));
+    }
+
+    fn send_email(&mut self, cx: &mut Context<Self>) {
+        let (_, _, mail) = self.export_snapshot(cx);
+        cx.open_url(&mail);
+        cx.notify();
     }
 
     fn has_manual_edits(&self, cx: &App) -> bool {
@@ -506,6 +525,10 @@ impl SummaryView {
                 self.editor = None;
                 self.editor_initial.clear();
             }
+            if InputMode::of(cx).is_touch() {
+                window.focus(&self.focus_handle, cx);
+                crate::touch_keyboard::dismiss(window, cx);
+            }
         } else {
             if self.editor.is_none() {
                 let markdown = self.rebuild_cache(cx).report.markdown();
@@ -518,6 +541,7 @@ impl SummaryView {
             }
             if let Some(editor) = &self.editor {
                 window.focus(&editor.focus_handle(cx), cx);
+                crate::touch_keyboard::request(window, cx);
             }
             self.editing = true;
         }
@@ -763,6 +787,9 @@ impl Render for SummaryView {
         let has_manual_edits = edited.is_some();
 
         let editor = self.editor.clone().filter(|_| self.editing);
+        let touch = InputMode::of(cx).is_touch();
+        let editing = editor.is_some();
+        let text_size = if touch { px(16.) } else { LabelSize::Default.pixels() };
         let body = v_flex()
             .id("summary-report")
             .min_w_0()
@@ -770,7 +797,8 @@ impl Render for SummaryView {
             .py_3()
             .gap_1()
             // A click in the report edits it, as the original's always-editable report.
-            .when(editor.is_none(), |el| el.cursor_text().on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))))
+            // A finger that only scrolls would do so by accident, so there a button starts it.
+            .when(editor.is_none() && !touch, |el| el.cursor_text().on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))))
             .when_some(editor.clone(), |el, editor| {
                 el.child(
                     div()
@@ -778,7 +806,7 @@ impl Render for SummaryView {
                         .p_2()
                         .rounded(px(6.))
                         .bg(colors.surface_background)
-                        .text_size(px(14.))
+                        .text_size(if touch { px(16.) } else { px(14.) })
                         .on_action(cx.listener(|this, _: &md::Bold, window, cx| this.format(Some(Format::Bold), window, cx)))
                         .on_action(cx.listener(|this, _: &md::Highlight, window, cx| this.format(Some(Format::Highlight), window, cx)))
                         .on_action(cx.listener(|this, _: &md::CheckItem, window, cx| this.format(Some(Format::Checklist), window, cx)))
@@ -835,12 +863,12 @@ impl Render for SummaryView {
                             .min_w_0()
                             .gap_2()
                             .pl_1()
-                            .child(div().flex_none().mt(px(8.)).size(px(5.)).rounded_full().bg(colors.accent))
+                            .child(div().flex_none().mt(if touch { px(10.) } else { px(8.) }).size(px(5.)).rounded_full().bg(colors.accent))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(LabelSize::Default.pixels())
+                                    .text_size(text_size)
                                     .child(line.clone()),
                             )
                     }))
@@ -885,22 +913,24 @@ impl Render for SummaryView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .when(!compact, |el| el.child(strings.summary)),
                             ))
-                            .when(!options_beside, |el| {
+                            .when(!options_beside && !(touch && editing), |el| {
                                 el.child(
-                                    Button::new("summary-options", strings.view_options)
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::Sm)
-                                        .icon(IconName::Settings2)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.options_open = true;
-                                            cx.notify();
-                                        })),
+                                    div().test_id(|| "summary-options".to_owned()).child(
+                                        Button::new("summary-options", strings.view_options)
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Sm)
+                                            .icon(IconName::Settings2)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.options_open = true;
+                                                cx.notify();
+                                            })),
+                                    ),
                                 )
                             })
-                            .when(has_manual_edits, |el| {
+                            .when(has_manual_edits && (editing || !touch), |el| {
                                 el.child(
                                     div()
-                                        .when(cfg!(test), |el| el.debug_selector(|| "summary-reset-edits".to_owned()))
+                                        .test_id(|| "summary-reset-edits".to_owned())
                                         .child(
                                             Button::new("summary-reset-edits", strings.habit_reset)
                                                 .variant(ButtonVariant::Ghost)
@@ -913,6 +943,18 @@ impl Render for SummaryView {
                                                 })),
                                         ),
                                 )
+                            })
+                            .when(touch, |el| {
+                                let (label, icon) = if editing { (strings.done, IconName::Check) } else { (strings.edit, IconName::Pencil) };
+                                el.child(
+                                    div().test_id(|| "summary-edit".to_owned()).child(
+                                        Button::new("summary-edit", label)
+                                            .variant(if editing { ButtonVariant::Primary } else { ButtonVariant::Secondary })
+                                            .size(ButtonSize::Sm)
+                                            .icon(icon)
+                                            .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))),
+                                    ),
+                                )
                             }),
                     )
                     // The original's report: its toolbar always on top, in a frame with the report.
@@ -920,16 +962,15 @@ impl Render for SummaryView {
                         v_flex()
                             .flex_1()
                             .min_h_0()
-                            .mx_4()
-                            .rounded(px(8.))
                             .overflow_hidden()
-                            .border_1()
+                            .when(!compact, |el| el.mx_4().rounded(px(8.)).border_1())
+                            .when(compact, |el| el.border_y_1())
                             .border_color(colors.border_variant)
-                            .child(self.render_toolbar(cx))
+                            .when(editing || !touch, |el| el.child(self.render_toolbar(cx)))
                             .child(v_scroll("summary-report-scroll", body).flex_1().min_h_0()),
                     )
-                    .child(
-                        h_flex().h(px(44.)).px_4().gap_5().justify_end()
+                    .when(!(touch && editing), |el| el.child(
+                        h_flex().h(if touch { px(52.) } else { px(44.) }).px_4().gap_5().justify_end()
                         .children(self.saved.clone().map(|message| {
                             div().flex_1().min_w_0().child(Label::new(message).size(LabelSize::XSmall).color(Color::Muted).truncate())
                         })).child({
@@ -973,25 +1014,29 @@ impl Render for SummaryView {
                                                 .child(Label::new(strings.summary_send_email))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.save_menu = false;
-                                                    let (_, _, mail) = this.export_snapshot(cx);
-                                                    cx.open_url(&mail);
-                                                    cx.notify();
+                                                    this.send_email(cx);
                                                 })),
                                         ),
                                 )
                             });
                             h_flex()
                                 .id("summary-save-as")
+                                .test_id(|| "summary-save-as".to_owned())
                                 .relative()
                                 .px_2()
                                 .py_1()
+                                .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).active(|style| style.bg(colors.ghost_element_selected)))
                                 .gap_1()
                                 .rounded(px(6.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(colors.ghost_element_hover))
-                                .child(Icon::new(IconName::Share).size(IconSize::Small).color(Color::Muted))
-                                .child(Label::new(strings.summary_save_as))
+                                .child(Icon::new(if SAVES_FILES { IconName::Share } else { IconName::Mail }).size(IconSize::Small).color(Color::Muted))
+                                .child(Label::new(if SAVES_FILES { strings.summary_save_as } else { strings.summary_send_email }))
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    if !SAVES_FILES {
+                                        this.send_email(cx);
+                                        return;
+                                    }
                                     this.copy_menu = false;
                                     this.save_menu = !this.save_menu;
                                     cx.notify();
@@ -1007,7 +1052,7 @@ impl Render for SummaryView {
                                             this.copy_menu = false;
                                             cx.notify();
                                         }))
-                                        .child(
+                                        .child(div().test_id(|| "summary-copy-markdown".to_owned()).child(
                                             ListItem::new("summary-copy-markdown")
                                                 .start_slot(Icon::new(IconName::FileText).color(Color::Muted))
                                                 .child(Label::new(strings.copy_markdown))
@@ -1015,7 +1060,7 @@ impl Render for SummaryView {
                                                     let (_, md_text, _) = this.export_snapshot(cx);
                                                     this.copy_text(md_text, cx);
                                                 })),
-                                        )
+                                        ))
                                         .child(
                                             ListItem::new("summary-copy-plain")
                                                 .start_slot(Icon::new(IconName::Copy).color(Color::Muted))
@@ -1029,9 +1074,11 @@ impl Render for SummaryView {
                             });
                             h_flex()
                                 .id("summary-copy")
+                                .test_id(|| "summary-copy".to_owned())
                                 .relative()
                                 .px_2()
                                 .py_1()
+                                .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).active(|style| style.bg(colors.ghost_element_selected)))
                                 .gap_1()
                                 .rounded(px(6.))
                                 .cursor_pointer()
@@ -1050,7 +1097,7 @@ impl Render for SummaryView {
                                 }))
                                 .children(copy_popover)
                         }),
-                    ),
+                    )),
             ))
             .when(options_beside || options_open, |el| el.child(self.render_options(window, cx)))
             .when_some(self.pending_options.clone(), |el, next| {

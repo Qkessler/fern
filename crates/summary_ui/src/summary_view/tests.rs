@@ -328,3 +328,51 @@ fn custom_period_and_template_inputs_close_on_escape_and_restore_focus(cx: &mut 
         assert!(v.focus_handle(cx).is_focused(window));
     });
 }
+
+#[cfg(not(windows))]
+fn tap(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let position = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't on screen")).center();
+    cx.simulate_click(position, gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn a_finger_edits_the_report_with_a_button_and_opens_options_from_the_row(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        theme::init(cx);
+        cx.set_global(i18n::CurrentLocale(i18n::Locale::En));
+        ui::InputMode::Touch.set(cx);
+    });
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (view, cx) = cx.add_window_view(|_, cx| SummaryView::new(store.clone(), cx));
+    cx.simulate_resize(gpui::size(px(390.), px(700.)));
+    cx.run_until_parked();
+
+    cx.simulate_click(gpui::point(px(195.), px(120.)), gpui::Modifiers::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(!view.editing, "a tap on the report only reads it"));
+    tap("summary-edit", cx);
+    view.read_with(cx, |view, _| assert!(view.editing));
+    cx.simulate_input("Mine ");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("summary-options").is_none());
+    assert!(cx.debug_bounds("summary-reset-edits").is_some());
+    view.update(cx, |view, cx| assert!(view.dismiss_transient(cx), "going back ends editing"));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| assert!(!view.editing && view.has_manual_edits(cx)));
+    tap("summary-edit", cx);
+    tap("summary-reset-edits", cx);
+    tap("confirm-dialog-confirm", cx);
+    view.read_with(cx, |view, cx| assert!(!view.has_manual_edits(cx)));
+
+    tap("summary-options", cx);
+    let row = cx.debug_bounds("summary-status").unwrap();
+    assert!(row.size.height >= ui::adaptive::TOUCH_TARGET);
+    cx.simulate_click(gpui::point(row.left() + px(20.), row.center().y), gpui::Modifiers::default());
+    cx.run_until_parked();
+    tap("summary-option-1", cx);
+    assert_eq!(store.summary_options().unwrap().status, fern_core::summary::StatusFilter::ALL[1]);
+    tap("summary-options-done", cx);
+    assert!(cx.debug_bounds("summary-edit").is_some());
+}

@@ -6,7 +6,7 @@ use fern_core::Priority;
 use fern_core::summary::{Field, Grouping, Period, StatusFilter};
 use gpui::{Entity, FontWeight};
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, SubmenuItem, Tooltip, popover};
+use ui::{BottomSheet, InputMode, Placement, PopoverAttachment, SubmenuItem, Tooltip, popover};
 
 use crate::i18n;
 use crate::text_input::TextInput;
@@ -14,6 +14,41 @@ use crate::text_input::TextInput;
 use super::{Menu, Pick, SummaryView, period_label};
 
 impl SummaryView {
+    /// A label with the chosen value at its right. A finger can open the dropdown from anywhere on
+    /// the row, a mouse from the value.
+    fn value_row(&self, id: SharedString, label: &'static str, value: String, menu: Menu, dropdown: Option<PopoverAttachment>, cx: &mut Context<Self>) -> impl IntoElement {
+        let touch = InputMode::of(cx).is_touch();
+        let open = self.menu == Some(menu);
+        let colors = cx.theme().colors();
+        let (hover_bg, pressed_bg) = (colors.ghost_element_hover, colors.ghost_element_selected);
+        let toggle = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.set_menu((!open).then_some(menu), cx));
+        let selector = id.clone();
+        let value = h_flex()
+            .id(id.clone())
+            .relative()
+            .min_w_0()
+            .px_1p5()
+            .py_0p5()
+            .gap_1()
+            .rounded(px(5.))
+            .cursor_pointer()
+            .when(menu == Menu::More && !touch, |el| el.max_w(px(170.)))
+            .child(Label::new(value).color(Color::Muted).truncate())
+            .child(Icon::new(IconName::ChevronsUpDown).size(IconSize::XSmall).color(Color::Muted))
+            .children(dropdown);
+        let row = h_flex().id(SharedString::from(format!("{id}-row"))).test_id(move || selector.to_string()).h(touch_size(px(40.), cx)).px_4();
+        if touch {
+            row.gap_3()
+                .cursor_pointer()
+                .active(move |style| style.bg(pressed_bg))
+                .on_click(toggle)
+                .child(div().flex_none().child(Label::new(label)))
+                .child(h_flex().flex_1().min_w_0().justify_end().child(value))
+        } else {
+            row.child(div().flex_1().child(Label::new(label))).child(value.hover(move |style| style.bg(hover_bg)).on_click(toggle))
+        }
+    }
+
     /// A Filter or Display Options row whose value opens a dropdown.
     fn row(
         &self,
@@ -21,17 +56,18 @@ impl SummaryView {
         value: String,
         menu: Menu,
         options: Vec<(String, bool, Pick)>,
-        // Fields stay open to pick several.
-        keep_open: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = self.menu == Some(menu);
+        // They stay open to pick several.
+        let keep_open = matches!(menu, Menu::Lists | Menu::Fields);
         let dropdown = open.then(|| {
             let options = Rc::new(options);
             let items = (0..options.len()).map(|i| {
                 let (label, selected, _) = &options[i];
                 let options = options.clone();
-                ListItem::new(SharedString::from(format!("summary-option-{i}")))
+                let item = ListItem::new(SharedString::from(format!("summary-option-{i}")))
                     .child(Label::new(label.clone()).color(if *selected { Color::Accent } else { Color::Default }))
                     .when(*selected, |item| item.end_slot(Icon::new(IconName::Check).color(Color::Accent).size(IconSize::Small)))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -42,7 +78,8 @@ impl SummaryView {
                         if this.pending_options.is_some() {
                             window.focus(&this.focus_handle, cx);
                         }
-                    }))
+                    }));
+                div().test_id(move || format!("summary-option-{i}")).child(item)
             });
             PopoverAttachment::new(
                 Placement::BelowRight,
@@ -54,31 +91,12 @@ impl SummaryView {
                             ("summary-options-scroll-view", menu as usize),
                             v_flex().id(("summary-options-scroll", menu as usize)).children(items),
                         )
-                        .max_h(px(280.))
+                        .max_h(if ui::adaptive::uses_sheets(window, cx) { BottomSheet::content_height(window) } else { px(280.) })
                         .compact(),
                     ),
             )
         });
-        let hover_bg = cx.theme().colors().ghost_element_hover;
-        h_flex()
-            .h(touch_size(px(40.), cx))
-            .px_4()
-            .child(div().flex_1().child(Label::new(label)))
-            .child(
-                h_flex()
-                    .id(SharedString::from(format!("summary-{label}")))
-                    .relative()
-                    .px_1p5()
-                    .py_0p5()
-                    .gap_1()
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .child(Label::new(value).color(Color::Muted))
-                    .child(Icon::new(IconName::ChevronsUpDown).size(IconSize::XSmall).color(Color::Muted))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_menu((!open).then_some(menu), cx)))
-                    .children(dropdown),
-            )
+        self.value_row(SharedString::from(format!("summary-{menu:?}").to_lowercase()), label, value, menu, dropdown, cx)
     }
 
     /// The original's Template row: saved option sets to apply with a click, and "+" to save the
@@ -95,6 +113,8 @@ impl SummaryView {
             .as_ref()
             .map(|c| c.templates.as_slice())
             .unwrap_or(&[]);
+        // A finger has no tooltip to explain a lone "+".
+        let names_add = templates.is_empty() || InputMode::of(cx).is_touch();
         v_flex()
             .gap_2()
             .child(
@@ -108,7 +128,7 @@ impl SummaryView {
                         h_flex()
                             .id(group.clone())
                             .group(group.clone())
-                            .when(cfg!(test), |el| el.debug_selector(move || format!("template-{id}")))
+                            .test_id(move || format!("template-{id}"))
                             .h(touch_size(px(26.), cx))
                             .pl_2()
                             .pr_1()
@@ -123,7 +143,7 @@ impl SummaryView {
                                 div()
                                     .when(!crate::touch::active(cx), |el| el.invisible())
                                     .group_hover(group, |s| s.visible())
-                                    .when(cfg!(test), |el| el.debug_selector(move || format!("delete-template-{id}")))
+                                    .test_id(move || format!("delete-template-{id}"))
                                     .child(
                                         IconButton::new(SharedString::from(format!("delete-template-{id}")), IconName::X)
                                             .size(px(16.))
@@ -150,6 +170,7 @@ impl SummaryView {
                     .child(
                         h_flex()
                             .id("add-summary-template")
+                            .test_id(|| "add-summary-template".to_owned())
                             .h(touch_size(px(26.), cx))
                             .justify_center()
                             .rounded(px(6.))
@@ -159,12 +180,12 @@ impl SummaryView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(element_hover))
                             .child(Icon::new(IconName::Plus).size(IconSize::Small).color(Color::Muted))
-                            .when(templates.is_empty(), |el| {
+                            .when(names_add, |el| {
                                 el.px_2()
                                     .gap_1()
                                     .child(Label::new(strings.summary_save_template).size(LabelSize::Small))
                             })
-                            .when(!templates.is_empty(), |el| {
+                            .when(!names_add, |el| {
                                 el.w(px(26.))
                                     .tooltip(Tooltip::text(strings.summary_save_template))
                             })
@@ -184,6 +205,7 @@ impl SummaryView {
                             .child(
                                 div()
                                     .id("template-close")
+                                    .test_id(|| "template-close".to_owned())
                                     .px_3()
                                     .h(touch_size(px(26.), cx))
                                     .flex()
@@ -199,6 +221,7 @@ impl SummaryView {
                             .child(
                                 div()
                                     .id("template-save")
+                                    .test_id(|| "template-save".to_owned())
                                     .px_3()
                                     .h(touch_size(px(26.), cx))
                                     .flex()
@@ -364,27 +387,7 @@ impl SummaryView {
                     .child(side(1, "more-priority", strings.summary_priority, priority_items, priority_bounds, cx)),
             )
         });
-        let hover_bg = cx.theme().colors().ghost_element_hover;
-        h_flex()
-            .h(touch_size(px(40.), cx))
-            .px_4()
-            .child(div().flex_1().child(Label::new(strings.summary_more)))
-            .child(
-                h_flex()
-                    .id("summary-more")
-                    .relative()
-                    .px_1p5()
-                    .py_0p5()
-                    .gap_1()
-                    .max_w(px(170.))
-                    .rounded(px(5.))
-                    .hover(move |s| s.bg(hover_bg))
-                    .cursor_pointer()
-                    .child(Label::new(value).color(Color::Muted).truncate())
-                    .child(Icon::new(IconName::ChevronsUpDown).size(IconSize::XSmall).color(Color::Muted))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_menu((!open).then_some(Menu::More), cx)))
-                    .children(dropdown),
-            )
+        self.value_row("summary-more".into(), strings.summary_more, value, Menu::More, dropdown, cx)
     }
 
     pub(super) fn render_options(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -508,7 +511,7 @@ impl SummaryView {
             .child(heading(strings.summary_filter))
             .child(
                 group()
-                    .child(self.row(strings.summary_date, period_label(options.period, today, week_start, strings), Menu::Period, periods, false, cx))
+                    .child(self.row(strings.summary_date, period_label(options.period, today, week_start, strings), Menu::Period, periods, window, cx))
                     .children(self.custom.clone().map(|(start, end)| {
                         let field = |input: Entity<TextInput>| {
                             h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(input_bg).child(input)
@@ -537,27 +540,29 @@ impl SummaryView {
                                     ),
                             )
                     }))
-                    .child(self.row(strings.summary_lists, list_label, Menu::Lists, list_options, true, cx))
-                    .child(self.row(strings.summary_status, strings.summary_statuses[status_index].to_owned(), Menu::Status, statuses, false, cx))
+                    .child(self.row(strings.summary_lists, list_label, Menu::Lists, list_options, window, cx))
+                    .child(self.row(strings.summary_status, strings.summary_statuses[status_index].to_owned(), Menu::Status, statuses, window, cx))
                     .child(self.render_more_row(cx)),
             )
             .child(heading(strings.summary_display_options))
             .child(
                 group()
-                    .child(self.row(strings.summary_grouping, strings.summary_groupings[grouping_index].to_owned(), Menu::Grouping, groupings, false, cx))
+                    .child(self.row(strings.summary_grouping, strings.summary_groupings[grouping_index].to_owned(), Menu::Grouping, groupings, window, cx))
                     .child(self.row(
                         strings.summary_fields_label,
                         strings.summary_selected.replace("{n}", &options.fields.len().to_string()),
                         Menu::Fields,
                         fields,
-                        true,
+                        window,
                         cx,
                     )),
             )
             .child(
                 h_flex()
                     .id("summary-next-period")
+                    .test_id(|| "summary-next-period".to_owned())
                     .pt_3()
+                    .when(InputMode::of(cx).is_touch(), |el| el.min_h(ui::adaptive::TOUCH_TARGET + px(12.)))
                     .cursor_pointer()
                     .child(div().flex_1().child(Label::new(strings.summary_next_period).weight(FontWeight::SEMIBOLD)))
                     .child(Switch::new().toggle_state(options.next_period))
@@ -578,13 +583,15 @@ impl SummaryView {
                     let inset = crate::title_bar::height(window, cx);
                     el.w_full().when(width == ui::WidthClass::Medium, |el| el.pt(inset)).child(
                         h_flex().h(px(52.)).px_4().justify_end().child(
-                            Button::new("summary-options-done", strings.done)
-                                .variant(ButtonVariant::Primary)
-                                .size(ButtonSize::Sm)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.options_open = false;
-                                    cx.notify();
-                                })),
+                            div().test_id(|| "summary-options-done".to_owned()).child(
+                                Button::new("summary-options-done", strings.done)
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.options_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
                         ),
                     )
                 } else {
