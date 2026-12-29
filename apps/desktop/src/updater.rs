@@ -806,7 +806,7 @@ mod tests {
                 move |cx| main.update(cx, |view, win, cx| view.prepare_update_exit(win, cx)).unwrap_or(false),
                 cx,
             );
-            app.update(cx, |view, cx| view.quick_add(win, cx));
+            app.update(cx, |view, cx| view.shell.update(cx, |shell, cx| shell.quick_add(win, cx)));
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("kanban-column-0").is_some());

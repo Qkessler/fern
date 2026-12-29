@@ -3,29 +3,60 @@
 
 use ui::prelude::*;
 
+use crate::app_shell::notices::{Notice, Target};
+use crate::app_shell::{AppShell, Section};
 use crate::app_view::AppView;
-use crate::reminders::{Notice, Target};
 use crate::settings_window;
-use crate::sidebar::Section;
 
 pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) {
     let Some(state) = desktop_common::dev_state_value() else {
         return;
     };
+    let shell = this.shell.clone();
+    shell.update(cx, |shell, cx| apply_to_shell(shell, &state, window, cx));
+    // `sync-config=<server>|<token>`: Settings → Sync filled in.
+    if let Some(spec) = state.split(';').find_map(|part| part.strip_prefix("sync-config=")) {
+        let (server, token) = spec.split_once('|').unwrap_or((spec, ""));
+        let config = fern_core::sync::SyncConfig {
+            server: server.to_owned(),
+            token: token.to_owned(),
+            ..Default::default()
+        };
+        this.store.set_sync_config(&config).ok();
+        this.has_sync_config = !config.server.trim().is_empty() && !config.token.trim().is_empty();
+    }
+    // `settings=<page>[><menu>]` opens the Settings window (see `SettingsWindow::dev_open`).
+    if let Some(spec) = state.split(';').find_map(|part| part.strip_prefix("settings=")) {
+        let spec = spec.to_owned();
+        cx.defer_in(window, move |this, window, cx| {
+            this.open_settings(None, window, cx);
+            if let Some(settings) = this.settings {
+                let _ = settings.update(cx, |settings, _, cx| settings.dev_open(&spec, cx));
+            }
+        });
+    }
+    if state.contains("shortcuts=open") {
+        cx.defer_in(window, |this, window, cx| {
+            this.open_settings_page(settings_window::Page::Shortcuts, window, cx);
+        });
+    }
+}
+
+fn apply_to_shell(this: &mut AppShell, state: &str, window: &mut Window, cx: &mut Context<AppShell>) {
     if state.contains("section=calendar") {
         this.select(Section::Calendar, window, cx);
     }
     if state.contains("calendar=week") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::Week, cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::Week, cx));
     }
     if state.contains("calendar=day") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::Day, cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::Day, cx));
     }
     if state.contains("calendar=multi") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::MultiDay(3), cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::MultiDay(3), cx));
     }
     if state.contains("calendar=year") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::Year, cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::Year, cx));
     }
     // `year-day=2026-10-24` opens that day's card in the Year view.
     if let Some(day) = state
@@ -36,10 +67,10 @@ pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<Ap
         this.calendar.update(cx, |c, cx| c.dev_year_day(day, cx));
     }
     if state.contains("calendar=multi-week") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::MultiWeek(5), cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::MultiWeek(5), cx));
     }
     if state.contains("calendar=agenda") {
-        this.calendar.update(cx, |c, cx| c.set_mode(crate::calendar_view::CalendarMode::Agenda, cx));
+        this.calendar.update(cx, |c, cx| c.set_mode(calendar_ui::CalendarMode::Agenda, cx));
     }
     if state.contains("calendar-menu=open") {
         this.calendar.update(cx, |c, cx| c.dev_open_menu(cx));
@@ -195,13 +226,12 @@ pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<Ap
     }
     if let Some(palette) = state.split(';').find_map(|part| part.strip_prefix("life-clock-palette=")) {
         let mode = match palette {
-            "classic" => Some(crate::life_clock_view::LifeClockPaletteMode::Classic),
-            "theme" => Some(crate::life_clock_view::LifeClockPaletteMode::FernTheme),
+            "classic" => Some(life_clock_ui::LifeClockPaletteMode::Classic),
+            "theme" => Some(life_clock_ui::LifeClockPaletteMode::FernTheme),
             _ => None,
         };
         if let Some(mode) = mode {
             this.life_clock.update(cx, |view, cx| view.dev_set_palette(mode, cx));
-            this.sync_title_bar_appearance(cx);
         }
     }
     if state.split(';').any(|part| matches!(part, "life-clock-popover" | "life-clock-popover=open" | "life-clock-popover=true")) {
@@ -339,36 +369,7 @@ pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<Ap
             }
         }
         this.store.save_preferences(&preferences).ok();
-        this.features = preferences.features;
-        desktop_common::ActivePreferences::sync_from_preferences(
-            &preferences,
-            desktop_common::sound::enabled(&this.store),
-            cx,
-        );
-        this.todo.update(cx, |view, cx| view.reload(cx));
-        this.calendar.update(cx, |view, cx| view.reload(cx));
-        this.matrix.update(cx, |view, cx| view.reload(cx));
-    }
-    // `sync-config=<server>|<token>`: Settings → Sync filled in.
-    if let Some(spec) = state.split(';').find_map(|part| part.strip_prefix("sync-config=")) {
-        let (server, token) = spec.split_once('|').unwrap_or((spec, ""));
-        let config = fern_core::sync::SyncConfig {
-            server: server.to_owned(),
-            token: token.to_owned(),
-            ..Default::default()
-        };
-        this.store.set_sync_config(&config).ok();
-        this.has_sync_config = !config.server.trim().is_empty() && !config.token.trim().is_empty();
-    }
-    // `settings=<page>[><menu>]` opens the Settings window (see `SettingsWindow::dev_open`).
-    if let Some(spec) = state.split(';').find_map(|part| part.strip_prefix("settings=")) {
-        let spec = spec.to_owned();
-        cx.defer_in(window, move |this, window, cx| {
-            this.open_settings(None, window, cx);
-            if let Some(settings) = this.settings {
-                let _ = settings.update(cx, |settings, _, cx| settings.dev_open(&spec, cx));
-            }
-        });
+        this.reload_all(cx);
     }
     if state.contains("statistics=open") {
         this.open_statistics(window, cx);
@@ -381,24 +382,19 @@ pub(crate) fn apply(this: &mut AppView, window: &mut Window, cx: &mut Context<Ap
         }
     }
     if state.contains("account-menu=open") {
-        this.account_menu_open = true;
-    }
-    if state.contains("shortcuts=open") {
-        cx.defer_in(window, |this, window, cx| {
-            this.open_settings_page(settings_window::Page::Shortcuts, window, cx);
-        });
+        this.set_account_menu(true, cx);
     }
     if state.contains("notices=open") {
         this.set_notices_open(true, cx);
     }
     if let Some(query) = state.split(';').find_map(|part| part.strip_prefix("search-popover=")) {
         this.open_search(window, cx);
-        if let Some(search) = &this.search {
+        if let Some(search) = this.search_modal().cloned() {
             search.update(cx, |search, cx| search.set_query(query, cx));
         }
         // `search-filter=task[>lists|tags|date|priority]` picks the Task chip and a dropdown.
         if let (Some(search), Some(spec)) = (
-            &this.search,
+            this.search_modal().cloned(),
             state.split(';').find_map(|part| part.strip_prefix("search-filter=")),
         ) {
             search.update(cx, |search, cx| search.dev_filter(spec, cx));

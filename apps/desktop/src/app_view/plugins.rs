@@ -1,9 +1,9 @@
 use desktop_common::plugin_bus::{PluginBus, PluginNavAction, PluginSidebarViewSpec};
-use plugin_ui::{PluginHost, PluginView, PluginViewEvent};
+use plugin_ui::PluginHost;
 use ui::prelude::*;
 
 use crate::settings_window;
-use crate::sidebar::Section;
+use crate::app_shell::Section;
 
 use super::AppView;
 
@@ -33,54 +33,21 @@ fn is_plugin_view_reachable(
 }
 
 impl AppView {
-    pub(super) fn unmount_all_plugin_views(&mut self, cx: &mut Context<Self>) {
-        let views: Vec<_> = self.plugin_views.drain().map(|(_, view)| view).collect();
-        for view in views {
-            view.update(cx, |view, cx| view.unmount(cx));
+    /// Opens a plugin's logs from its view's error page.
+    pub(super) fn open_requested_plugin_logs(&mut self, plugin_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        // The view may also have queued `OpenSettingsPlugins` + `requested_settings_plugin`
+        // via `PluginHost::request_open_logs_for`; consume both so Settings opens and
+        // fetches logs exactly once instead of double-dispatching on the next bus tick.
+        let _ = PluginHost::take_requested_settings_plugin(cx);
+        if cx
+            .try_global::<PluginBus>()
+            .is_some_and(|bus| bus.pending_nav.iter().any(|a| matches!(a, PluginNavAction::OpenSettingsPlugins)))
+        {
+            PluginBus::update(cx, |bus| {
+                bus.pending_nav.retain(|a| !matches!(a, PluginNavAction::OpenSettingsPlugins));
+            });
         }
-    }
-
-    pub(super) fn ensure_plugin_view(
-        &mut self,
-        plugin_id: &str,
-        view_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Entity<PluginView> {
-        let key = (plugin_id.to_owned(), view_id.to_owned());
-        if let Some(existing) = self.plugin_views.get(&key) {
-            return existing.clone();
-        }
-        let pid = plugin_id.to_owned();
-        let vid = view_id.to_owned();
-        let entity = cx.new(|cx| PluginView::new(pid, vid, cx));
-        cx.subscribe_in(&entity, window, |this, _, event: &PluginViewEvent, window, cx| {
-            match event {
-                PluginViewEvent::OpenLogs { plugin_id } => {
-                    // `PluginView` may also have queued `OpenSettingsPlugins` + `requested_settings_plugin`
-                    // via `PluginHost::request_open_logs_for`; consume both so Settings opens and
-                    // fetches logs exactly once instead of double-dispatching on the next bus tick.
-                    let _ = PluginHost::take_requested_settings_plugin(cx);
-                    if cx
-                        .try_global::<PluginBus>()
-                        .is_some_and(|bus| {
-                            bus.pending_nav
-                                .iter()
-                                .any(|a| matches!(a, PluginNavAction::OpenSettingsPlugins))
-                        })
-                    {
-                        PluginBus::update(cx, |bus| {
-                            bus.pending_nav
-                                .retain(|a| !matches!(a, PluginNavAction::OpenSettingsPlugins));
-                        });
-                    }
-                    this.open_plugin_logs(plugin_id.clone(), window, cx);
-                }
-            }
-        })
-        .detach();
-        self.plugin_views.insert(key, entity.clone());
-        entity
+        self.open_plugin_logs(plugin_id, window, cx);
     }
 
     fn open_plugin_logs(&mut self, plugin_id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -105,27 +72,15 @@ impl AppView {
             .try_global::<PluginBus>()
             .map(|bus| bus.sidebar_views.clone())
         {
-            let evicted_keys: Vec<(String, String)> = self
-                .plugin_views
-                .keys()
-                .filter(|(pid, vid)| !is_plugin_view_reachable(pid, vid, &active_views, cx))
-                .cloned()
+            let hosted = PluginHost::global(cx).is_some();
+            let reachable: std::collections::HashSet<_> = self
+                .shell
+                .read(cx)
+                .plugin_page_ids()
+                .into_iter()
+                .filter(|(plugin_id, view_id)| is_plugin_view_reachable(plugin_id, view_id, &active_views, cx))
                 .collect();
-            for key in evicted_keys {
-                if let Some(view) = self.plugin_views.remove(&key) {
-                    view.update(cx, |view, cx| view.unmount(cx));
-                }
-            }
-            if PluginHost::global(cx).is_some()
-                && let Section::Plugin {
-                    ref plugin_id,
-                    ref view_id,
-                } = self.section
-                && !is_plugin_view_reachable(plugin_id.as_ref(), view_id.as_ref(), &active_views, cx)
-            {
-                self.section = Section::Tasks;
-                self.sync_active_section(cx);
-            }
+            self.shell.update(cx, |shell, cx| shell.retain_plugin_pages(&reachable, hosted, cx));
         }
 
         let mut deferred = Vec::new();
@@ -168,14 +123,8 @@ impl AppView {
                     .map(|bus| bus.sidebar_views.clone())
                     .unwrap_or_default();
                 if is_plugin_view_reachable(&plugin_id, &view_id, &active_views, cx) {
-                    self.select(
-                        Section::Plugin {
-                            plugin_id: plugin_id.into(),
-                            view_id: view_id.into(),
-                        },
-                        window,
-                        cx,
-                    );
+                    let section = Section::Plugin { plugin_id: plugin_id.into(), view_id: view_id.into() };
+                    self.shell.update(cx, |shell, cx| shell.select(section, window, cx));
                 }
             }
             PluginNavAction::OpenSettingsPlugins => {

@@ -22,9 +22,7 @@ use crate::release_notes::ReleaseNotes;
 use crate::updater::Status;
 
 use desktop_common::layout::MACOS_MAIN_TRAFFIC_LIGHTS as TRAFFIC_LIGHTS;
-pub use desktop_common::layout::{
-    LINUX_WINDOW_ROUNDING as ROUNDING, sidebar_top_inset, title_bar_height as height,
-};
+pub use desktop_common::layout::{LINUX_WINDOW_ROUNDING as ROUNDING, title_bar_height as height};
 
 /// The window options that hide the system title bar.
 pub fn window_options() -> (TitlebarOptions, WindowDecorations) {

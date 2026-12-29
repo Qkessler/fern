@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod feature_regressions;
+mod app_shell;
 mod app_view;
 mod cli_install;
 #[cfg(debug_assertions)]
@@ -15,18 +16,9 @@ pub(crate) use desktop_sync::{LiveSyncStatus, subscriptions, sync};
 pub(crate) use desktop_common::paths::{
     DAILY_BACKUPS, attachments_dir, backups_dir, data_dir,
 };
-pub(crate) use task_ui::{
-    lists_panel, search_modal, task_detail, task_rows,
-};
-pub(crate) use calendar_ui as calendar_view;
-pub(crate) use countdown_ui as countdown_view;
+pub(crate) use task_ui::{lists_panel, task_rows};
 pub(crate) use focus_ui as focus_view;
-pub(crate) use habit_ui as habit_view;
-pub(crate) use horizons_ui as horizons_view;
-pub(crate) use life_clock_ui as life_clock_view;
-pub(crate) use matrix_ui as matrix_view;
 pub(crate) use sticky_ui as sticky_note;
-pub(crate) use todo_ui as todo_view;
 mod hotkeys;
 mod http;
 pub(crate) use fern_i18n as i18n;
@@ -35,7 +27,6 @@ mod quick_add_window;
 mod reminders;
 mod settings_window;
 mod shutdown;
-mod sidebar;
 #[cfg(any(windows, unix))]
 mod single_instance;
 mod title_bar;

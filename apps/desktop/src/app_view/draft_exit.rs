@@ -18,6 +18,10 @@ pub(super) struct DraftExit {
 }
 
 impl AppView {
+    pub(crate) fn todo(&self, cx: &App) -> gpui::Entity<todo_ui::TodoView> {
+        self.shell.read(cx).todo.clone()
+    }
+
     pub(crate) fn prepare_update_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.prepare_exit(ExitIntent::Restart, window, cx)
     }
@@ -32,7 +36,7 @@ impl AppView {
         if !self.prepare_to_leave_calendar(window, cx) {
             return false;
         }
-        if !self.todo.update(cx, |todo, cx| todo.begin_draft_exit(cx)) {
+        if !self.todo(cx).update(cx, |todo, cx| todo.begin_draft_exit(cx)) {
             return true;
         }
         let focus = cx.focus_handle();
@@ -46,14 +50,15 @@ impl AppView {
         false
     }
 
-    pub(super) fn cancel_draft_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(prompt) = self.draft_exit.take() {
-            self.todo.update(cx, |todo, _| todo.cancel_draft_exit());
-            if let Some(focus) = prompt.previous {
-                window.focus(&focus, cx);
-            }
-            cx.notify();
+    /// False when there was nothing to cancel.
+    pub(super) fn cancel_draft_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(prompt) = self.draft_exit.take() else { return false };
+        self.todo(cx).update(cx, |todo, _| todo.cancel_draft_exit());
+        if let Some(focus) = prompt.previous {
+            window.focus(&focus, cx);
         }
+        cx.notify();
+        true
     }
 
     fn review_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -65,22 +70,20 @@ impl AppView {
             self.cancel_draft_exit(window, cx);
             return;
         }
-        self.close_search(window, cx);
-        self.account_menu_open = false;
-        self.notices_open = false;
-        if self.statistics_open {
-            self.statistics_open = false;
-            self.focus.update(cx, |focus, cx| focus.close_stats(cx));
-        }
-        if !self.select(Section::Tasks, window, cx) {
+        let shows_tasks = self.shell.update(cx, |shell, cx| {
+            shell.close_overlays(window, cx);
+            shell.select(Section::Tasks, window, cx)
+        });
+        if !shows_tasks {
             self.cancel_draft_exit(window, cx);
             return;
         }
-        if self.todo.update(cx, |todo, cx| todo.resume_task_draft(window, cx)) {
-            self.todo.update(cx, |todo, _| todo.cancel_draft_exit());
+        let todo = self.todo(cx);
+        if todo.update(cx, |todo, cx| todo.resume_task_draft(window, cx)) {
+            todo.update(cx, |todo, _| todo.cancel_draft_exit());
             self.draft_exit = None;
         } else if let Some(dialog) = &mut self.draft_exit {
-            dialog.recovery = Some(self.todo.read(cx).unavailable_task_text(cx));
+            dialog.recovery = Some(todo.read(cx).unavailable_task_text(cx));
             dialog.discard = false;
             window.focus(&dialog.focus, cx);
         }
@@ -89,7 +92,7 @@ impl AppView {
 
     fn discard_and_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.draft_exit.take() else { return };
-        self.todo.update(cx, |todo, _| todo.cancel_draft_exit());
+        self.todo(cx).update(cx, |todo, _| todo.cancel_draft_exit());
         if dialog.recovery.is_some() {
             if let Some(previous) = dialog.previous {
                 window.focus(&previous, cx);
@@ -123,7 +126,9 @@ impl AppView {
     fn exit_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.draft_exit else { return };
         match event.keystroke.key.as_str() {
-            "escape" => self.cancel_draft_exit(window, cx),
+            "escape" => {
+                self.cancel_draft_exit(window, cx);
+            }
             "tab" | "left" | "right" => {
                 dialog.discard = !dialog.discard;
                 cx.notify();
@@ -168,7 +173,9 @@ impl AppView {
             ));
         }
         Some(Modal::new("draft-exit").width(px(426.))
-            .on_dismiss(cx.listener(|this, _, window, cx| this.cancel_draft_exit(window, cx)))
+            .on_dismiss(cx.listener(|this, _, window, cx| {
+                this.cancel_draft_exit(window, cx);
+            }))
             .child(v_flex().id("draft-exit-body").debug_selector(|| "draft-exit-body".to_owned())
                 .role(gpui::Role::Dialog).aria_label(t.draft_exit_title)
                 .track_focus(&dialog.focus).on_key_down(cx.listener(Self::exit_key))

@@ -11,6 +11,7 @@ use gpui::{
 use ui::prelude::*;
 
 use crate::actions::{CloseWindow, DismissTransient};
+use crate::app_shell::notify_save_failure;
 use crate::app_view::AppView;
 use crate::i18n;
 use crate::lists_panel;
@@ -98,7 +99,7 @@ impl QuickAddWindow {
         }
         let focus = cx.focus_handle();
         let (lists, preferences) = main
-            .read_with(cx, |view, _| view.quick_add_context())
+            .read_with(cx, |view, cx| view.shell.read(cx).quick_add_context())
             .unwrap_or_default();
         let today = Local::now().date_naive();
         let picked_date = preferences
@@ -254,10 +255,12 @@ impl QuickAddWindow {
             return;
         }
         let failed = self.main.update(cx, |view, _, cx| {
-            lines.iter()
-                .filter(|line| !view.add_quick_task_with(line, date, priority, list, cx))
-                .cloned()
-                .collect()
+            view.shell.update(cx, |shell, cx| {
+                lines.iter()
+                    .filter(|line| !shell.add_quick_task_with(line, date, priority, list, cx))
+                    .cloned()
+                    .collect()
+            })
         }).unwrap_or(lines);
         self.finish_submit(failed, window, cx);
     }
@@ -652,8 +655,7 @@ pub(crate) fn run_quick_add_plugins(
     on_finished: impl FnOnce(bool, Vec<String>, &mut App) + 'static,
     cx: &mut App,
 ) {
-    use desktop_common::plugin_bus::{QuickAddCreation, run_quick_add_hooks_with_parent};
-    run_quick_add_hooks_with_parent(
+    desktop_common::plugin_bus::run_quick_add_hooks_with_parent(
         lines,
         date,
         priority,
@@ -662,21 +664,13 @@ pub(crate) fn run_quick_add_plugins(
         preferences,
         cx,
         move |item, parent_id, cx| {
-            main.update(cx, |view, _, cx| match item {
-                QuickAddCreation::Draft { draft, top } => view.add_plugin_task_draft(*draft, top, parent_id, cx),
-                QuickAddCreation::RawLine(line) => view.add_quick_task_with(&line, date, priority, list, cx),
-            }).unwrap_or(false)
+            main.update(cx, |view, _, cx| {
+                view.shell.update(cx, |shell, cx| shell.create_from_quick_add(item, parent_id, date, priority, list, cx))
+            })
+            .unwrap_or(false)
         },
         on_finished,
     );
-}
-
-pub(crate) fn notify_save_failure(cx: &mut App) {
-    use desktop_common::plugin_bus::{PluginBus, ToastLevel};
-    let message = i18n::t(cx).task_save_failed;
-    PluginBus::update(cx, |bus| {
-        bus.push_toast("quick_add", message, ToastLevel::Error, chrono::Utc::now().timestamp_millis());
-    });
 }
 
 #[cfg(test)]

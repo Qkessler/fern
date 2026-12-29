@@ -1,6 +1,7 @@
 //! The narrow sidebar with app sections, modeled on TickTick's.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use desktop_common::plugin_bus::{PluginBus, PluginSidebarViewSpec};
@@ -8,7 +9,9 @@ use fern_core::{RailItemId, RailSection};
 use gpui::{AnyElement, ClickEvent, Global, Hsla, RenderImage, ScrollHandle};
 use ui::prelude::*;
 
-use crate::i18n::{self, Strings};
+use fern_i18n::{self as i18n, Strings};
+
+use super::ShellPlatform;
 
 const RAIL_ICON_PX: u32 = 48;
 const MAX_RAIL_SVG_CACHE: usize = 128;
@@ -19,12 +22,13 @@ struct RailSvgCache(HashMap<(u64, u32), Option<Arc<RenderImage>>>);
 impl Global for RailSvgCache {}
 
 /// Payload carried while dragging a sidebar rail icon (built-in section or plugin view).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DraggedRailItem {
     pub item: RailItemId,
     pub icon: IconName,
     pub icon_svg: Option<Arc<str>>,
     pub active: bool,
+    pub platform: Rc<dyn ShellPlatform>,
 }
 
 impl Render for DraggedRailItem {
@@ -39,7 +43,7 @@ impl Render for DraggedRailItem {
         let custom_img = self
             .icon_svg
             .as_deref()
-            .and_then(|svg| rasterize_rail_svg(svg, icon_color, cx));
+            .and_then(|svg| rasterize_rail_svg(svg, icon_color, self.platform.as_ref(), cx));
         div()
             .size(px(40.))
             .rounded(px(8.))
@@ -340,6 +344,7 @@ pub fn render(
     sync: Option<SyncButton>,
     focus_clock: Option<(String, bool)>,
     features: fern_core::Features,
+    platform: &Rc<dyn ShellPlatform>,
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -382,7 +387,7 @@ pub fn render(
             .icon_svg
             .as_deref()
             .filter(|_| !is_dragged)
-            .and_then(|svg| rasterize_rail_svg(svg, icon_color, cx));
+            .and_then(|svg| rasterize_rail_svg(svg, icon_color, platform.as_ref(), cx));
         let tooltip_el = is_hovered.then(|| side_tooltip(entry.title, cx));
         let on_select = on_select.clone();
         let on_hover = on_hover.clone();
@@ -394,6 +399,7 @@ pub fn render(
             icon: section.icon(),
             icon_svg: entry.icon_svg.clone(),
             active: is_active,
+            platform: platform.clone(),
         };
         let hover_section = section.clone();
         let click_section = section.clone();
@@ -490,7 +496,7 @@ pub fn render(
         rail_rows.push(slot);
     }
 
-    let top_inset = crate::title_bar::sidebar_top_inset(window, cx);
+    let top_inset = desktop_common::layout::sidebar_top_inset(window, cx);
     let rail_scroll = rail_scroll.clone();
     let accent = colors.sidebar_icon;
 
@@ -651,7 +657,7 @@ pub fn render(
         .child(
             button("help", IconName::CircleQuestionMark)
                 .tooltip(Tooltip::text(strings.shortcuts))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx)),
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(desktop_common::actions::ShowShortcuts), cx)),
         )
         .into_any_element()
 }
@@ -681,6 +687,7 @@ fn side_tooltip(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
 fn rasterize_rail_svg(
     raw_svg: &str,
     color: Hsla,
+    platform: &dyn ShellPlatform,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
     let ink = color.to_rgb();
@@ -696,7 +703,7 @@ fn rasterize_rail_svg(
         return cached;
     }
 
-    let render_img = plugin_ui::rasterize_svg(raw_svg, RAIL_ICON_PX, RAIL_ICON_PX, (r, g, b), cx);
+    let render_img = platform.plugin_icon(raw_svg, RAIL_ICON_PX, (r, g, b), cx);
     if cx.try_global::<RailSvgCache>().is_none() {
         cx.set_global(RailSvgCache::default());
     }
@@ -798,31 +805,32 @@ mod tests {
         assert_ne!(a.id(), b.id());
     }
 
-    #[test]
-    fn usvg_safe_options_disables_external_and_data_image_resolvers() {
-        let opts = plugin_ui::safe_usvg_options();
-        assert!((opts.image_href_resolver.resolve_string)("C:\\Windows\\win.ini", &opts).is_none());
-        assert!((opts.image_href_resolver.resolve_string)("\\\\attacker\\share\\a.png", &opts).is_none());
-        assert!((opts.image_href_resolver.resolve_data)("image/svg+xml", Arc::new(Vec::new()), &opts).is_none());
+    #[derive(Default)]
+    struct CountingPlatform {
+        drawn: std::cell::Cell<usize>,
+    }
+
+    impl ShellPlatform for CountingPlatform {
+        fn plugin_icon(&self, svg: &str, _: u32, _: (u8, u8, u8), _: &App) -> Option<Arc<RenderImage>> {
+            self.drawn.set(self.drawn.get() + 1);
+            (svg == "valid").then(|| Arc::new(RenderImage::new(Vec::new())))
+        }
     }
 
     #[gpui::test]
-    fn rail_svg_cache_negative_caches_invalid_svg_and_caches_valid_svg(cx: &mut gpui::TestAppContext) {
+    fn a_plugin_icon_is_drawn_once_even_when_it_is_invalid(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             theme::init(cx);
             let ink = cx.theme().colors().sidebar_icon;
-            let invalid = "not-valid-svg";
-            assert!(rasterize_rail_svg(invalid, ink, cx).is_none());
-            // Negative entry must be cached so subsequent frames skip sanitization/parsing.
-            let cache_len_after_invalid = cx.global::<RailSvgCache>().0.len();
-            assert_eq!(cache_len_after_invalid, 1);
-            assert!(rasterize_rail_svg(invalid, ink, cx).is_none());
-            assert_eq!(cx.global::<RailSvgCache>().0.len(), 1);
+            let platform = CountingPlatform::default();
+            assert!(rasterize_rail_svg("invalid", ink, &platform, cx).is_none());
+            assert!(rasterize_rail_svg("invalid", ink, &platform, cx).is_none());
+            assert_eq!(platform.drawn.get(), 1);
 
-            let valid = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#;
-            let first = rasterize_rail_svg(valid, ink, cx).expect("valid SVG rasterizes");
-            let second = rasterize_rail_svg(valid, ink, cx).expect("cached SVG hits");
-            assert!(Arc::ptr_eq(&first, &second), "second frame must hit RailSvgCache without re-rasterizing");
+            let first = rasterize_rail_svg("valid", ink, &platform, cx).unwrap();
+            let second = rasterize_rail_svg("valid", ink, &platform, cx).unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+            assert_eq!(platform.drawn.get(), 2);
         });
     }
 }

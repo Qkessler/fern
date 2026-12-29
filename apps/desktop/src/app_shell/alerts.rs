@@ -1,14 +1,14 @@
 use ui::prelude::*;
 use ui::popover;
 
-use crate::i18n;
-use crate::reminders::{self, Notice, NoticeAction, Reply, Target};
-use crate::sidebar::Section;
-use crate::title_bar;
+use desktop_common::layout::title_bar_height;
+use fern_i18n as i18n;
 
-use super::AppView;
+use super::notices::{Notice, NoticeAction, Reply, SNOOZE_MINUTES, Target};
+use super::sidebar::Section;
+use super::AppShell;
 
-impl AppView {
+impl AppShell {
     pub fn add_notices(&mut self, notices: Vec<Notice>, cx: &mut Context<Self>) {
         if !notices.is_empty() {
             self.notices.push(notices);
@@ -33,8 +33,12 @@ impl AppView {
         self.active_alerts.iter().any(|n| n.target == target)
     }
 
+    pub fn notices_open(&self) -> bool {
+        self.notices_open
+    }
+
     /// Opening the list marks the notifications read, which clears the badge.
-    pub(crate) fn set_notices_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub fn set_notices_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.notices_open = open;
         if open {
             self.notices.mark_read();
@@ -121,7 +125,7 @@ impl AppView {
         let now = chrono::Local::now().naive_local();
         let snooze_minutes = match action {
             NoticeAction::Snooze5m => Some(5),
-            NoticeAction::Snooze | NoticeAction::Snooze15m => Some(reminders::SNOOZE_MINUTES),
+            NoticeAction::Snooze | NoticeAction::Snooze15m => Some(SNOOZE_MINUTES),
             NoticeAction::Snooze1h => Some(60),
             _ => None,
         };
@@ -211,14 +215,14 @@ impl AppView {
                 .id("active-reminder-alerts")
                 .debug_selector(|| "active-reminder-alerts".to_owned())
                 .absolute()
-                .top(title_bar::height(window, cx) + px(12.))
+                .top(title_bar_height(window, cx) + px(12.))
                 .right(px(16.))
                 .w(px(320.))
                 .gap_2()
                 .children(self.active_alerts.iter().enumerate().map(|(i, notice)| {
                     let target = notice.target;
                     let focus_title = notice.title.clone();
-                    let (when, _) = crate::task_rows::due_label(notice.at.date(), Some(notice.at.time()), today, strings, cx);
+                    let (when, _) = task_ui::task_rows::due_label(notice.at.date(), Some(notice.at.time()), today, strings, cx);
                     let actions = notice.actions();
                     let dismiss_notice = notice.clone();
                     let focus_notice = notice.clone();
@@ -393,7 +397,7 @@ impl AppView {
                     "notices-scroll",
                     v_flex().id("notices").children(self.notices.items.iter().enumerate().map(|(i, notice)| {
                         let target = notice.target;
-                        let (when, _) = crate::task_rows::due_label(notice.at.date(), Some(notice.at.time()), today, strings, cx);
+                        let (when, _) = task_ui::task_rows::due_label(notice.at.date(), Some(notice.at.time()), today, strings, cx);
                         let actions = notice.actions();
                         let buttons = actions.iter().map(|&action| {
                             let notice = notice.clone();

@@ -1,13 +1,13 @@
 use desktop_common::plugin_bus::PluginBus;
+use desktop_common::sync::{LiveCloudSnapshot, RealtimeStatus, SyncStatus};
 use fern_core::RailItemId;
+use fern_i18n as i18n;
+use settings_ui::Page;
 use ui::popover;
 use ui::prelude::*;
 
-use crate::i18n;
-use crate::settings_window;
-use crate::sidebar::{self, Section};
-
-use super::AppView;
+use super::sidebar::{self, Section};
+use super::{AppShell, ShellEvent};
 
 pub(super) fn reorder_visible_rail_items(
     original: &[RailItemId],
@@ -39,7 +39,7 @@ pub(super) fn reorder_visible_rail_items(
         .collect()
 }
 
-impl AppView {
+impl AppShell {
     pub(super) fn start_rail_drag(&mut self, section: Section, cx: &mut Context<Self>) {
         self.rail_drag_origin = Some(self.rail_items.clone());
         self.dragging_rail = Some(section);
@@ -116,7 +116,7 @@ impl AppView {
         }
     }
 
-    pub(super) fn set_account_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub fn set_account_menu(&mut self, open: bool, cx: &mut Context<Self>) {
         self.account_menu_open = open;
         cx.notify();
     }
@@ -126,10 +126,9 @@ impl AppView {
         let theme = cx.theme().clone();
         let colors = theme.colors();
         let status = theme.status();
-        let topmost = self.always_on_top;
-        let fullscreen = window.is_fullscreen();
+        let window_commands = self.platform.window_commands(window, cx);
         let cloud = cx
-            .try_global::<desktop_common::sync::LiveCloudSnapshot>()
+            .try_global::<LiveCloudSnapshot>()
             .map(|g| g.0.clone())
             .filter(|s| s.signed_in);
         popover(cx)
@@ -146,10 +145,10 @@ impl AppView {
                     snap.display_name.clone()
                 };
                 let rt_color = match snap.realtime {
-                    desktop_common::sync::RealtimeStatus::Live => status.success,
-                    desktop_common::sync::RealtimeStatus::Connecting => status.warning,
-                    desktop_common::sync::RealtimeStatus::Disconnected => colors.text_muted,
-                    desktop_common::sync::RealtimeStatus::SessionExpired => status.error,
+                    RealtimeStatus::Live => status.success,
+                    RealtimeStatus::Connecting => status.warning,
+                    RealtimeStatus::Disconnected => colors.text_muted,
+                    RealtimeStatus::SessionExpired => status.error,
                 };
                 menu.child(
                     v_flex()
@@ -185,22 +184,22 @@ impl AppView {
                 .child(
                     ListItem::new("account-cloud-sync-now")
                         .start_slot(Icon::new(IconName::RefreshCw).color(Color::Icon))
-                        .child(Label::new(if Self::cloud_needs_sign_in(cx) {
+                        .child(Label::new(if cloud_needs_sign_in(cx) {
                             strings.cloud_sign_in_again
                         } else {
                             strings.cloud_sync_now
                         }))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.account_menu_open = false;
-                            this.sync_or_sign_in(window, cx);
+                            this.request_sync(cx);
                         })),
                 )
                 .child(
                     ListItem::new("account-cloud-manage")
                         .start_slot(Icon::new(IconName::User).color(Color::Accent))
                         .child(Label::new(strings.cloud_manage_account))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings_page(settings_window::Page::Cloud, window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(Some(Page::Cloud), cx);
                         })),
                 )
                 .child(div().my_1().child(Divider::horizontal()))
@@ -209,7 +208,7 @@ impl AppView {
                 ListItem::new("account-settings")
                     .start_slot(Icon::new(IconName::Settings).color(Color::Icon))
                     .child(Label::new(strings.settings))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(None, window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(None, cx))),
             )
             .child(
                 ListItem::new("account-statistics")
@@ -221,36 +220,25 @@ impl AppView {
                 ListItem::new("account-shortcuts")
                     .start_slot(Icon::new(IconName::Keyboard).color(Color::Icon))
                     .child(Label::new(strings.shortcuts))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_settings_page(settings_window::Page::Shortcuts, window, cx);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_settings(Some(Page::Shortcuts), cx);
                     })),
             )
-            .child(div().my_1().child(Divider::horizontal()))
-            .child(
-                ListItem::new("account-fullscreen")
-                    .start_slot(Icon::new(if fullscreen { IconName::WindowRestore } else { IconName::WindowMaximize }).color(if fullscreen { Color::Accent } else { Color::Icon }))
-                    .child(Label::new(strings.fullscreen).color(if fullscreen { Color::Accent } else { Color::Default }))
-                    .when(fullscreen, |item| item.end_slot(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.account_menu_open = false;
-                        this.toggle_fullscreen(&crate::actions::ToggleFullscreen, window, cx);
-                    })),
-            )
-            .when(!desktop_common::is_wayland_session(), |menu| {
-                menu.child(
-                    ListItem::new("account-always-on-top")
-                        .start_slot(Icon::new(if topmost { IconName::PinOff } else { IconName::Pin }).color(if topmost { Color::Accent } else { Color::Icon }))
-                        .child(Label::new(strings.tray_always_on_top).color(if topmost { Color::Accent } else { Color::Default }))
-                        .when(topmost, |item| item.end_slot(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.account_menu_open = false;
-                            if let Err(err) = crate::tray::set_always_on_top(&this.store, !topmost, cx) {
-                                desktop_common::logging::log_error("tray", format!("failed to toggle always_on_top: {err:#}"));
-                            }
-                            cx.notify();
-                        })),
-                )
-            })
+            .when(!window_commands.is_empty(), |menu| menu.child(div().my_1().child(Divider::horizontal())))
+            .children(window_commands.into_iter().map(|command| {
+                let run = command.run;
+                let color = |unchecked| if command.checked { Color::Accent } else { unchecked };
+                ListItem::new(command.id)
+                    .start_slot(Icon::new(command.icon).color(color(Color::Icon)))
+                    .child(Label::new(command.label).color(color(Color::Default)))
+                    .when(command.checked, |item| {
+                        item.end_slot(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_account_menu(false, cx);
+                        run(window, cx);
+                    }))
+            }))
             .into_any_element()
     }
 
@@ -299,9 +287,10 @@ impl AppView {
                                 Button::new("updated-whats-new", strings.whats_new)
                                     .variant(ButtonVariant::Secondary)
                                     .size(ButtonSize::Sm)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(notes) = this.update_notice.take() {
-                                            this.open_settings(Some(notes), window, cx);
+                                            cx.emit(ShellEvent::OpenSettings { page: None, notes: Some(notes) });
+                                            cx.notify();
                                         }
                                     })),
                             ),
@@ -309,5 +298,40 @@ impl AppView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// Whether Fern Cloud needs the user to sign in again before anything syncs.
+pub fn cloud_needs_sign_in(cx: &App) -> bool {
+    cx.try_global::<LiveCloudSnapshot>()
+        .is_some_and(|g| g.0.signed_in && g.0.realtime == RealtimeStatus::SessionExpired)
+}
+
+/// The sync button's tooltip: "Sync" (or "Fern Cloud (E2EE)") and how the last sync went.
+pub(super) fn sync_tooltip(status: &SyncStatus, strings: &'static i18n::Strings, cx: &App) -> String {
+    let status = match status {
+        SyncStatus::Off => strings.sync_never.to_owned(),
+        SyncStatus::Running => strings.sync_running.to_owned(),
+        SyncStatus::Done(at) => strings
+            .sync_done
+            .replace("{time}", &desktop_common::calendar::format_time(at.time(), strings, cx)),
+        SyncStatus::Failed(error) => {
+            strings.sync_failed.replace("{error}", error)
+        }
+    };
+    if let Some(cloud) = cx
+        .try_global::<LiveCloudSnapshot>()
+        .map(|g| &g.0)
+        .filter(|s| s.signed_in)
+    {
+        let rt = match cloud.realtime {
+            RealtimeStatus::Live => strings.cloud_live_badge,
+            RealtimeStatus::Connecting => strings.cloud_connecting_badge,
+            RealtimeStatus::Disconnected => strings.cloud_offline_badge,
+            RealtimeStatus::SessionExpired => strings.cloud_sign_in_again,
+        };
+        format!("{} ({}) · {rt}\n{status}", strings.cloud_title, strings.cloud_e2ee_badge)
+    } else {
+        format!("{}\n{status}", strings.sync)
     }
 }

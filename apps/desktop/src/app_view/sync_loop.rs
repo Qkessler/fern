@@ -13,6 +13,7 @@ use ui::prelude::*;
 use crate::i18n;
 
 use super::AppView;
+use crate::app_shell::cloud_needs_sign_in;
 
 const CLOUD_PUSH_DEBOUNCE: Duration = Duration::from_secs(2);
 
@@ -64,11 +65,6 @@ fn jittered_backoff_ms(base_secs: u64) -> u64 {
 }
 
 impl AppView {
-    pub(super) fn cloud_needs_sign_in(cx: &App) -> bool {
-        cx.try_global::<LiveCloudSnapshot>()
-            .is_some_and(|g| g.0.signed_in && g.0.realtime == RealtimeStatus::SessionExpired)
-    }
-
     pub(super) fn refresh_cloud_snapshot_from_store(&self, cx: &mut Context<Self>) {
         let prev = cx
             .try_global::<LiveCloudSnapshot>()
@@ -105,7 +101,7 @@ impl AppView {
     }
 
     pub(super) fn schedule_cloud_push_debounce(&mut self, cx: &mut Context<Self>) {
-        if desktop_common::is_dev_state() || Self::cloud_needs_sign_in(cx) {
+        if desktop_common::is_dev_state() || cloud_needs_sign_in(cx) {
             return;
         }
         let is_cloud = cx
@@ -251,7 +247,7 @@ impl AppView {
     /// other devices' changes. Screenshots of the debug build do not sync.
     pub(super) fn start_sync(&mut self, cx: &mut Context<Self>) {
         self.refresh_cloud_snapshot_from_store(cx);
-        if Self::cloud_needs_sign_in(cx) {
+        if cloud_needs_sign_in(cx) {
             self.handle_cloud_session_expired(cx);
             return;
         }
@@ -343,7 +339,7 @@ impl AppView {
     /// One sync with Fern Cloud or self-hosted `fern-server`: sends local changes, applies
     /// remote changes, transfers E2EE attachments, and refreshes active views.
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
-        if Self::cloud_needs_sign_in(cx) {
+        if cloud_needs_sign_in(cx) {
             self.handle_cloud_session_expired(cx);
             return;
         }
@@ -657,7 +653,13 @@ impl AppView {
     pub(super) fn set_sync_status(&mut self, status: crate::sync::SyncStatus, cx: &mut Context<Self>) {
         self.sync = status.clone();
         cx.set_global(crate::LiveSyncStatus(status));
-        cx.notify();
+        self.show_sync_status(cx);
+    }
+
+    /// Whether sync is set up can change without a new status, so call this after either.
+    pub(super) fn show_sync_status(&self, cx: &mut Context<Self>) {
+        let status = self.has_sync_config.then(|| self.sync.clone());
+        self.shell.update(cx, |shell, cx| shell.set_sync_status(status, cx));
     }
 
     pub(super) fn complete_sync(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
@@ -676,14 +678,7 @@ impl AppView {
 
     /// Re-reads every view, after changes came from another device.
     pub(super) fn reload_all(&mut self, cx: &mut Context<Self>) {
-        let prefs = self.store.preferences().unwrap_or_default();
-        desktop_common::ActivePreferences::sync_from_preferences(
-            &prefs,
-            desktop_common::sound::enabled(&self.store),
-            cx,
-        );
-        self.features = prefs.features;
-        self.rail_items = prefs.rail_items;
+        self.shell.update(cx, |shell, cx| shell.reload_all(cx));
         self.has_sync_config = !matches!(self.store.sync_mode(), Ok(SyncMode::Off) | Err(_));
         self.refresh_cloud_snapshot_from_store(cx);
         if !self.has_sync_config {
@@ -693,38 +688,6 @@ impl AppView {
                 self.set_sync_status(crate::sync::SyncStatus::Off, cx);
             }
         }
-        self.sync_external_all(cx);
-        self.sync_title_bar_appearance(cx);
-        cx.notify();
-    }
-
-    /// The sync button's tooltip: "Sync" (or "Fern Cloud (E2EE)") and how the last sync went.
-    pub(super) fn sync_tooltip(&self, strings: &'static i18n::Strings, cx: &App) -> String {
-        let status = match &self.sync {
-            crate::sync::SyncStatus::Off if self.has_sync_config => strings.sync_never.to_owned(),
-            crate::sync::SyncStatus::Off => strings.sync_off.to_owned(),
-            crate::sync::SyncStatus::Running => strings.sync_running.to_owned(),
-            crate::sync::SyncStatus::Done(at) => strings
-                .sync_done
-                .replace("{time}", &crate::calendar::format_time(at.time(), strings, cx)),
-            crate::sync::SyncStatus::Failed(error) => {
-                strings.sync_failed.replace("{error}", error)
-            }
-        };
-        if let Some(cloud) = cx
-            .try_global::<LiveCloudSnapshot>()
-            .map(|g| &g.0)
-            .filter(|s| s.signed_in)
-        {
-            let rt = match cloud.realtime {
-                RealtimeStatus::Live => strings.cloud_live_badge,
-                RealtimeStatus::Connecting => strings.cloud_connecting_badge,
-                RealtimeStatus::Disconnected => strings.cloud_offline_badge,
-                RealtimeStatus::SessionExpired => strings.cloud_sign_in_again,
-            };
-            format!("{} ({}) · {rt}\n{status}", strings.cloud_title, strings.cloud_e2ee_badge)
-        } else {
-            format!("{}\n{status}", strings.sync)
-        }
+        self.show_sync_status(cx);
     }
 }
