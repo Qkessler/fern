@@ -3,13 +3,12 @@
 
 use fern_core::attachment::{MAX_ATTACHMENT_BYTES, check_attachment_size, save_download};
 use fern_core::e2ee::{self, E2eeError, E2eeKey};
-use fern_core::sync::{
-    IncompatibleProtocol, MAX_FILE_KEY_BYTES, MIN_SYNC_PROTOCOL_VERSION, SYNC_PROTOCOL_VERSION,
-    SyncConfig, encode_file_key, file_key,
-};
+use fern_core::sync::{MAX_FILE_KEY_BYTES, SyncConfig, encode_file_key, file_key};
 use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
+
+use crate::answer;
 
 pub use desktop_common::sync_types::{
     SyncStatus, attachment_error, is_e2ee_error, is_incompatible_protocol,
@@ -86,48 +85,14 @@ fn post_with_limit(
 
     if status_code == 426 {
         let error_text = read_error_body(&mut response, max_bytes.min(MAX_ERROR_BODY_BYTES));
-        let parsed = serde_json::from_str::<serde_json::Value>(&error_text).ok();
-        let server = parsed
-            .as_ref()
-            .and_then(|v| {
-                v.get("server_protocol")
-                    .or_else(|| v.get("protocol"))
-                    .and_then(serde_json::Value::as_u64)
-            })
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0);
-        let min_server = parsed
-            .as_ref()
-            .and_then(|v| v.get("min_protocol").and_then(serde_json::Value::as_u64))
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(MIN_SYNC_PROTOCOL_VERSION);
-        let mismatch = IncompatibleProtocol {
-            client: SYNC_PROTOCOL_VERSION,
-            server,
-            min_server,
-        };
+        let mismatch = answer::incompatible_protocol(&error_text);
         desktop_common::diagnostics::log_event("sync", format!("protocol mismatch (HTTP 426): {mismatch}"));
         return Err(anyhow::Error::new(mismatch));
     }
 
     if !status.is_success() {
         let error_text = read_error_body(&mut response, max_bytes.min(MAX_ERROR_BODY_BYTES));
-        let json_error = serde_json::from_str::<serde_json::Value>(&error_text)
-            .ok()
-            .and_then(|v| v.get("error").and_then(serde_json::Value::as_str).map(str::to_owned));
-        let detail = match json_error {
-            Some(msg) if !msg.trim().is_empty() => format!("HTTP {status_code}: {}", msg.trim()),
-            _ => {
-                let reason = status.canonical_reason().unwrap_or("error");
-                let trimmed = error_text.trim();
-                if trimmed.is_empty() {
-                    format!("HTTP {status_code} {reason}")
-                } else {
-                    let snippet: String = trimmed.chars().take(200).collect();
-                    format!("HTTP {status_code} {reason}: {snippet}")
-                }
-            }
-        };
+        let detail = answer::error_detail(status_code, status.canonical_reason().unwrap_or("error"), &error_text);
         desktop_common::diagnostics::log_event(
             "sync",
             desktop_common::diagnostics::redact_sensitive(&format!("POST /sync error: {detail}")),
@@ -342,6 +307,7 @@ fn download_file(agent: &ureq::Agent, config: &SyncConfig, files_url: &str, name
 mod tests {
     use fern_core::Store;
     use fern_core::attachment::AttachmentTooLarge;
+    use fern_core::sync::{IncompatibleProtocol, SYNC_PROTOCOL_VERSION};
 
     use super::*;
 

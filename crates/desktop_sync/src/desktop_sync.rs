@@ -1,4 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
+mod answer;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod cloud;
 pub mod exchange;
 pub mod subscriptions;
