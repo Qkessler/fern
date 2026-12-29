@@ -37,6 +37,8 @@ pub(crate) fn dismiss_plugin_modal(cx: &mut App) -> bool {
 pub struct AppView {
     pub(crate) store: Rc<Store>,
     pub(crate) shell: gpui::Entity<AppShell>,
+    /// The shell's own. The shell can't be read while it asks the platform for something.
+    todo: gpui::Entity<todo_ui::TodoView>,
     window_handle: Option<gpui::WindowHandle<Self>>,
     title_bar: gpui::Entity<TitleBar>,
     draft_exit: Option<draft_exit::DraftExit>,
@@ -155,6 +157,7 @@ impl AppView {
         })
         .detach();
         cx.observe(&shell, |this, _, cx| this.sync_title_bar_appearance(cx)).detach();
+        let todo = shell.read(cx).todo.clone();
         let focus = shell.read(cx).focus.clone();
         cx.observe(&focus, |this, focus, cx| {
             let tip = match focus.read(cx).running_clock() {
@@ -226,6 +229,7 @@ impl AppView {
             title_bar,
             store,
             shell,
+            todo,
             window_handle,
             draft_exit: None,
             sync: crate::sync::SyncStatus::Off,

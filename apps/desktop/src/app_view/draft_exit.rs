@@ -18,10 +18,6 @@ pub(super) struct DraftExit {
 }
 
 impl AppView {
-    pub(crate) fn todo(&self, cx: &App) -> gpui::Entity<todo_ui::TodoView> {
-        self.shell.read(cx).todo.clone()
-    }
-
     pub(crate) fn prepare_update_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.prepare_exit(ExitIntent::Restart, window, cx)
     }
@@ -36,7 +32,7 @@ impl AppView {
         if !self.prepare_to_leave_calendar(window, cx) {
             return false;
         }
-        if !self.todo(cx).update(cx, |todo, cx| todo.begin_draft_exit(cx)) {
+        if !self.todo.update(cx, |todo, cx| todo.begin_draft_exit(cx)) {
             return true;
         }
         let focus = cx.focus_handle();
@@ -53,7 +49,7 @@ impl AppView {
     /// False when there was nothing to cancel.
     pub(super) fn cancel_draft_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(prompt) = self.draft_exit.take() else { return false };
-        self.todo(cx).update(cx, |todo, _| todo.cancel_draft_exit());
+        self.todo.update(cx, |todo, _| todo.cancel_draft_exit());
         if let Some(focus) = prompt.previous {
             window.focus(&focus, cx);
         }
@@ -78,7 +74,7 @@ impl AppView {
             self.cancel_draft_exit(window, cx);
             return;
         }
-        let todo = self.todo(cx);
+        let todo = self.todo.clone();
         if todo.update(cx, |todo, cx| todo.resume_task_draft(window, cx)) {
             todo.update(cx, |todo, _| todo.cancel_draft_exit());
             self.draft_exit = None;
@@ -92,7 +88,7 @@ impl AppView {
 
     fn discard_and_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.draft_exit.take() else { return };
-        self.todo(cx).update(cx, |todo, _| todo.cancel_draft_exit());
+        self.todo.update(cx, |todo, _| todo.cancel_draft_exit());
         if dialog.recovery.is_some() {
             if let Some(previous) = dialog.previous {
                 window.focus(&previous, cx);

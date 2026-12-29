@@ -23,9 +23,6 @@ const CHECK_EVERY: Duration = Duration::from_secs(20);
 /// How often constant reminders ("annoying alerts") re-notify while unacknowledged.
 pub const ANNOYING_REPEAT_SECS: u64 = 60;
 const ANNOYING_MAX_REPEATS: usize = 15;
-/// The setting with the last time reminders were checked, to find the ones missed in between.
-const CHECKED_AT: &str = "reminders_checked_at";
-const STAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 /// Minimum interval between idle `CHECKED_AT` SQLite writes when no reminders fire.
 const CHECKED_AT_PERSIST_INTERVAL: chrono::Duration = chrono::Duration::minutes(10);
 
@@ -270,12 +267,7 @@ pub fn start(store: Rc<Store>, window: AnyWindowHandle, cx: &mut Context<AppShel
                 .background_spawn(async move {
                     let bg = open_or_reuse_bg_store(None, &path);
                     let missed = if let Some(ref s) = bg {
-                        let checked_at = s
-                            .setting(CHECKED_AT)
-                            .ok()
-                            .flatten()
-                            .and_then(|stamp| NaiveDateTime::parse_from_str(&stamp, STAMP_FORMAT).ok());
-                        let missed = checked_at.map(|after| fired(s, after, now)).unwrap_or_default();
+                        let missed = checked_at(s).map(|after| fired(s, after, now)).unwrap_or_default();
                         set_setting_with_retry(s, CHECKED_AT, &now.format(STAMP_FORMAT).to_string());
                         missed
                     } else {
@@ -287,12 +279,7 @@ pub fn start(store: Rc<Store>, window: AnyWindowHandle, cx: &mut Context<AppShel
             bg_store = returned_store;
             missed
         } else {
-            let checked_at = store
-                .setting(CHECKED_AT)
-                .ok()
-                .flatten()
-                .and_then(|stamp| NaiveDateTime::parse_from_str(&stamp, STAMP_FORMAT).ok());
-            let missed = checked_at.map(|after| fired(&store, after, now)).unwrap_or_default();
+            let missed = checked_at(&store).map(|after| fired(&store, after, now)).unwrap_or_default();
             store.set_setting(CHECKED_AT, &now.format(STAMP_FORMAT).to_string()).ok();
             missed
         };

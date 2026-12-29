@@ -76,7 +76,7 @@ fn escape_dismisses_focused_ui_and_keeps_the_main_view(cx: &mut gpui::TestAppCon
     let (app, cx) = cx.add_window_view(|window, cx| AppView::new(store, true, window, cx));
 
     cx.simulate_keystrokes("escape");
-    cx.update(|window, cx| assert!(!app.read(cx).todo(cx).focus_handle(cx).is_focused(window)));
+    cx.update(|window, cx| assert!(!app.read(cx).todo.focus_handle(cx).is_focused(window)));
 
     let settings_window = cx.update(|window, cx| {
         app.update(cx, |app, cx| {
@@ -111,7 +111,7 @@ fn user_escape_minimize_respects_text_inputs_and_transient_ui(cx: &mut gpui::Tes
     // 1. Focus is initially in quick-add TextInput: Esc blurs to task list without minimizing.
     cx.simulate_keystrokes("escape");
     cx.update(|window, cx| {
-        assert!(!app.read(cx).todo(cx).focus_handle(cx).is_focused(window));
+        assert!(!app.read(cx).todo.focus_handle(cx).is_focused(window));
         assert_eq!(app.read(cx).minimized_count, 0);
     });
 
@@ -334,7 +334,7 @@ fn title_bar_overlays_full_height_columns_above_header_controls(cx: &mut gpui::T
     let (app, cx) = cx.add_window_view(|window, cx| AppView::new(store, true, window, cx));
     cx.simulate_resize(gpui::size(px(1200.), px(700.)));
     cx.update(|_, cx| {
-        let todo = app.read(cx).todo(cx);
+        let todo = app.read(cx).todo.clone();
         todo.update(cx, |todo, cx| todo.select(task.id, cx));
     });
 
@@ -915,7 +915,7 @@ fn project_tabs_native_close_and_quit_return_to_inactive_draft_without_submittin
     let (app, cx) = cx.add_window_view(|window, cx| {
         let v = AppView::new(store.clone(), false, window, cx);
         v.shell.update(cx, |shell, cx| shell.show_view(fern_core::View::List(source), window, cx));
-        v.todo(cx).update(cx, |todo, cx| todo.focus_new_task(window, cx));
+        v.todo.update(cx, |todo, cx| todo.focus_new_task(window, cx));
         v
     });
     cx.update(|window, cx| AppView::register_window_actions(window.window_handle().downcast().unwrap(), cx));
@@ -929,6 +929,13 @@ fn project_tabs_native_close_and_quit_return_to_inactive_draft_without_submittin
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("draft-exit-body").is_none());
+
+    // A reminder can move the focus into the shell while the dialog shows.
+    assert!(!cx.simulate_close());
+    cx.update(|window, cx| shell(&app, cx).update(cx, |shell, cx| shell.focus_section(window, cx)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("draft-exit-body").is_none());
     cx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
     cx.run_until_parked();
     let back = cx.debug_bounds("draft-return").unwrap().center();
@@ -936,7 +943,7 @@ fn project_tabs_native_close_and_quit_return_to_inactive_draft_without_submittin
     cx.run_until_parked();
     assert!(cx.debug_bounds("draft-exit-body").is_none());
     cx.update(|window, cx| app.update(cx, |app, cx| {
-        assert!(app.todo(cx).focus_handle(cx).is_focused(window));
+        assert!(app.todo.focus_handle(cx).is_focused(window));
         assert!(!app.prepare_update_exit(window, cx));
     }));
     cx.run_until_parked();
@@ -968,7 +975,7 @@ fn project_tabs_exit_prompt_click_never_commits_a_temporary_column(cx: &mut gpui
     let (app, cx) = cx.add_window_view(|win, cx| {
         let v = AppView::new(store.clone(), false, win, cx);
         v.shell.update(cx, |shell, cx| shell.show_view(fern_core::View::List(board), win, cx));
-        v.todo(cx).update(cx, |todo, cx| todo.focus_new_task(win, cx));
+        v.todo.update(cx, |todo, cx| todo.focus_new_task(win, cx));
         v
     });
     cx.simulate_resize(gpui::size(px(1100.), px(720.)));
