@@ -341,7 +341,7 @@ impl HabitView {
             // Focusing a field here would open the keyboard over what the finger just used.
             _ if is_touch(cx) => {
                 window.focus(&self.focus_handle, cx);
-                window.dismiss_virtual_keyboard();
+                desktop_common::touch_keyboard::dismiss(window, cx);
             }
             PendingFocus::View => window.focus(&self.focus_handle, cx),
             PendingFocus::EditName => {

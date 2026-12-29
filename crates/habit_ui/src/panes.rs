@@ -176,7 +176,7 @@ impl HabitView {
         self.pending_focus = None;
         window.focus(&input.focus_handle(cx), cx);
         if is_touch(cx) {
-            window.request_virtual_keyboard();
+            desktop_common::touch_keyboard::request(window, cx);
         }
     }
 
