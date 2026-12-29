@@ -59,6 +59,15 @@ export async function run({ fern, screenshot }) {
   await fern.press("Enter");
   await fern.task("牛乳");
   await until("the field to be empty again", ({ active: field }) => field?.value === "");
+  await fern.type("Buy oat milk and wallpaper for the hallway tomorrow");
+  // The recognised date takes part of the field's width.
+  await fern.waitUntil("the end of the text to stay in sight", () => page.evaluate(() => {
+    const { scrollLeft, clientWidth, scrollWidth } = document.activeElement;
+    const field = document.activeElement.getBoundingClientRect();
+    return field.right < innerWidth - 60 && scrollLeft + clientWidth >= scrollWidth - 1;
+  }));
+  await fern.press("ControlOrMeta+a");
+  await fern.press("Delete");
   await fern.press("Escape");
   await until("the keyboard to close", ({ active: field, fields }) => !field && fields.length === 0);
 

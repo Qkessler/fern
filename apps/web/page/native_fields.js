@@ -195,7 +195,8 @@ class Field {
     this.reach = reach / scale;
     element.classList.toggle("partly-covered", place.partlyCovered);
     const width = `${(place.width + 2 * SIDE_REACH) / scale}px`;
-    if (element.style.width !== width) this.height = undefined;
+    const isResized = element.style.width !== width;
+    if (isResized) this.height = undefined;
     const isHidden = place.clipTop + place.clipBottom >= place.height;
     const reaches = [reach, SIDE_REACH, reach, SIDE_REACH];
     const clip = [place.clipTop, place.clipRight, place.clipBottom, place.clipLeft]
@@ -215,6 +216,10 @@ class Field {
       "--caret": place.caret,
     });
     if (place.value !== undefined) this.write(place);
+    // The browser scrolls to the caret when it types, not when the field gets narrower.
+    if (isResized && this.isActive && element.selectionStart === element.value.length) {
+      element.scrollLeft = element.scrollWidth;
+    }
   }
 
   write({ value, selectionStart, selectionEnd }) {
