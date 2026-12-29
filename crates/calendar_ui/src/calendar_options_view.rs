@@ -142,7 +142,7 @@ impl CalendarOptionsDialog {
             h_flex()
                 .id(id)
                 .debug_selector(move || id.to_owned())
-                .h(px(40.))
+                .h(ui::adaptive::touch_size(px(40.), cx))
                 .px_4()
                 .rounded(px(6.))
                 .cursor_pointer()
@@ -157,7 +157,7 @@ impl CalendarOptionsDialog {
         let switch = |id: &'static str, label: &'static str, on: bool, flip: fn(&mut CalendarOptions), cx: &mut Context<Self>| {
             h_flex()
                 .id(id)
-                .h(px(40.))
+                .h(ui::adaptive::touch_size(px(40.), cx))
                 .px_4()
                 .rounded(px(6.))
                 .cursor_pointer()
@@ -264,7 +264,7 @@ impl CalendarOptionsDialog {
                     h_flex()
                         .id("calendar-secondary-tz")
                         .relative()
-                        .h(px(40.))
+                        .h(ui::adaptive::touch_size(px(40.), cx))
                         .px_4()
                         .rounded(px(6.))
                         .hover(|s| s.bg(theme.colors().ghost_element_hover))
@@ -297,7 +297,7 @@ impl CalendarOptionsDialog {
         let swatch = |color: Hsla| div().size(px(14.)).rounded_full().bg(color);
         let row = |icon: IconName, label: SharedString, color: Hsla| {
             h_flex()
-                .h(px(40.))
+                .h(ui::adaptive::touch_size(px(40.), cx))
                 .px_4()
                 .gap_2()
                 .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))

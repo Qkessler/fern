@@ -28,6 +28,8 @@ mod calendar_year;
 
 mod agenda;
 mod arrange;
+mod compact;
+mod compact_days;
 mod event_editor;
 mod menus;
 mod month_grid;
@@ -37,6 +39,7 @@ mod sidebar;
 mod span_layout;
 mod week_grid;
 
+use compact::CompactState;
 use event_editor::EventEditor;
 use menus::{ContextMenuState, PendingDeleteEvent};
 use month_grid::{WEEK_NUMBER_WIDTH, WEEKDAY_HEADER_HEIGHT};
@@ -157,6 +160,7 @@ pub struct CalendarView {
     feeds_revision: u64,
     events_cache: std::cell::RefCell<EventsCache>,
     refresh: crate::data_version::ViewRefreshState,
+    compact: CompactState,
 }
 
 /// An open calendar task card: anchored to `anchor` on `day`, while displaying `task`
@@ -311,6 +315,7 @@ impl CalendarView {
             loaded_window: None,
             feeds_revision: 0,
             events_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            compact: CompactState::new(window),
             refresh: crate::data_version::ViewRefreshState::new(
                 initial_active,
                 crate::data_version::DataScope::ALL,
@@ -351,6 +356,7 @@ impl CalendarView {
         } else if std::mem::take(&mut self.mode_menu_open)
             || std::mem::take(&mut self.more_menu)
             || self.month_picker_open.take().is_some()
+            || self.compact.day_picker.take().is_some()
         {
             cx.notify();
             true
@@ -379,7 +385,7 @@ impl CalendarView {
             cx.notify();
             true
         } else {
-            false
+            self.dismiss_compact_sheet(cx)
         }
     }
 
@@ -721,7 +727,7 @@ impl CalendarView {
             return;
         }
         let date = self.new_task_day(Local::now().date_naive(), cx);
-        self.create_task_editor(date, None, window, cx);
+        self.create_task_editor(date, None, None, window, cx);
     }
 
     fn open_day_task_editor(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
@@ -735,10 +741,10 @@ impl CalendarView {
         self.anchor = date;
         // Leading and trailing days belong to their actual date, without changing the grid
         // underneath the pointer when a day from the adjacent month is clicked.
-        self.create_task_editor(date, Some(date), window, cx);
+        self.create_task_editor(date, Some(date), None, window, cx);
     }
 
-    fn create_task_editor(&mut self, date: NaiveDate, day: Option<NaiveDate>, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_task_editor(&mut self, date: NaiveDate, day: Option<NaiveDate>, time: Option<NaiveTime>, window: &mut Window, cx: &mut Context<Self>) {
         self.close_card(cx);
         self.open_event = None;
         self.open_countdown = None;
@@ -748,7 +754,7 @@ impl CalendarView {
                 .default_list
                 .filter(|id| self.list_names.iter().any(|(list, _)| list == id))
         });
-        let editor = cx.new(|cx| CalendarTaskEditor::new(self.store.clone(), date, list, day.is_none(), window, cx));
+        let editor = cx.new(|cx| CalendarTaskEditor::new(self.store.clone(), date, list, time, day.is_none(), window, cx));
         cx.subscribe_in(&editor, window, |this, editor, event, window, cx| {
             // An outside click can save this draft and open the next one in the same event.
             // Its delayed notification must not close or steal focus from the new editor.
@@ -756,6 +762,9 @@ impl CalendarView {
                 this.task_editor = None;
                 if editor.read(cx).owns_focus(window, cx) {
                     window.focus(&this.focus_handle, cx);
+                }
+                if this.is_compact() {
+                    window.dismiss_virtual_keyboard();
                 }
             }
             if let EditorEvent::Saved(task) = event {
@@ -771,6 +780,9 @@ impl CalendarView {
             }
         }).detach();
         window.focus(&editor.focus_handle(cx), cx);
+        if self.is_compact() {
+            window.request_virtual_keyboard();
+        }
         self.task_editor = Some(TaskEditor { view: editor, day });
         cx.notify();
     }
@@ -845,7 +857,7 @@ impl CalendarView {
                     .debug_selector(move || format!("calendar-horizon-chip-{id}"))
                     .flex_none()
                     .max_w(px(220.))
-                    .h(px(24.))
+                    .h(ui::adaptive::touch_size(px(24.), cx))
                     .px_2()
                     .gap_1p5()
                     .rounded(px(6.))
@@ -859,9 +871,13 @@ impl CalendarView {
                         strings.calendar_drop_to_schedule
                     )))
                     .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        cx.emit(OpenTask(id));
+                        if this.is_compact() {
+                            this.open_card(id, this.anchor, cx);
+                        } else {
+                            cx.emit(OpenTask(id));
+                        }
                     }))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
@@ -903,6 +919,55 @@ impl CalendarView {
         let chips_id = SharedString::from(format!("{banner_id}-chips"));
         let label_id = SharedString::from(format!("{banner_id}-label"));
 
+        let label = h_flex()
+            .id(label_id)
+            .flex_none()
+            .h(ui::adaptive::touch_size(px(24.), cx))
+            .gap_1p5()
+            .tooltip(ui::Tooltip::text(strings.calendar_drop_to_schedule))
+            .child(
+                Icon::new(IconName::FernHorizons)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .child(
+                Label::new(heading)
+                    .size(LabelSize::XSmall)
+                    .weight(FontWeight::MEDIUM)
+                    .color(Color::Muted),
+            )
+            .child(
+                div()
+                    .px_1p5()
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .bg(colors.accent.opacity(0.12))
+                    .child(
+                        Label::new(badge)
+                            .size(LabelSize::XSmall)
+                            .weight(FontWeight::MEDIUM)
+                            .color(Color::Accent),
+                    ),
+            );
+        if self.is_compact() {
+            return Some(
+                h_flex()
+                    .id(banner_id)
+                    .test_id(|| banner_id.to_owned())
+                    .flex_none()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .px_4()
+                    .pb_2()
+                    .gap_2()
+                    .child(label)
+                    .children(chips)
+                    .into_any_element(),
+            );
+        }
+
         Some(
             h_flex()
                 .id(banner_id)
@@ -915,40 +980,7 @@ impl CalendarView {
                 .bg(colors.panel_background.opacity(0.55))
                 .border_y_1()
                 .border_color(colors.border_variant.opacity(0.75))
-                .child(
-                    h_flex()
-                        .id(label_id)
-                        .flex_none()
-                        .h(px(24.))
-                        .gap_1p5()
-                        .tooltip(ui::Tooltip::text(strings.calendar_drop_to_schedule))
-                        .child(
-                            Icon::new(IconName::FernHorizons)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            Label::new(heading)
-                                .size(LabelSize::XSmall)
-                                .weight(FontWeight::MEDIUM)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            div()
-                                .px_1p5()
-                                .h(px(18.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(4.))
-                                .bg(colors.accent.opacity(0.12))
-                                .child(
-                                    Label::new(badge)
-                                        .size(LabelSize::XSmall)
-                                        .weight(FontWeight::MEDIUM)
-                                        .color(Color::Accent),
-                                ),
-                        ),
-                )
+                .child(label)
                 .child(
                     v_scroll(
                         scroll_id,
@@ -975,9 +1007,11 @@ impl Render for CalendarView {
         if !cx.has_active_drag() {
             self.timed_drop_hover = None;
         }
+        self.sync_width_class(window, cx);
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let today = Local::now().date_naive();
+        let compact = self.is_compact();
         let bordered = |id: &'static str| {
             // The original's header buttons: 30 px boxes with text at the body size.
             h_flex()
@@ -989,7 +1023,7 @@ impl Render for CalendarView {
                 .bg(theme.colors().surface_background)
         };
 
-        let arrange = self.arrange.map(|tab| self.render_arrange(tab, window, cx));
+        let arrange = self.arrange.filter(|_| !self.is_compact()).map(|tab| self.render_arrange(tab, window, cx));
         let shown_month = self.toolbar_month(cx);
         let title_text = self.toolbar_title(strings, cx);
         let transition = self.page_transition(window, cx);
@@ -1118,21 +1152,13 @@ impl Render for CalendarView {
                     .relative()
                     .child(
                         bordered("calendar-mode")
-                            .debug_selector(|| "calendar-mode-button".to_owned())
+                            .test_id(|| "calendar-mode-button".to_owned())
                             .px_3()
                             .gap_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(theme.colors().ghost_element_hover))
                             .child(
-                                Label::new(match self.mode {
-                                    CalendarMode::Week => strings.week,
-                                    CalendarMode::Day => strings.day,
-                                    CalendarMode::MultiDay(_) => strings.multi_day,
-                                    CalendarMode::Month => strings.month,
-                                    CalendarMode::Agenda => strings.agenda,
-                                    CalendarMode::Year => strings.year,
-                                    CalendarMode::MultiWeek(_) => strings.multi_week,
-                                }),
+                                Label::new(self.mode_label(strings)),
                             )
                             .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1189,7 +1215,7 @@ impl Render for CalendarView {
             .child(
                 div()
                     .relative()
-                    .debug_selector(|| "calendar-more-button".to_owned())
+                    .test_id(|| "calendar-more-button".to_owned())
                     .child(IconButton::new("calendar-more", IconName::Ellipsis).when(!self.more_menu, |b| b.tip(i18n::t(cx).more, ui::TipSide::Below)).on_click(cx.listener(|this, _, window, cx| {
                         if !this.finish_task_before_navigation(cx) {
                             return;
@@ -1201,11 +1227,6 @@ impl Render for CalendarView {
                     .when(self.more_menu, |el| el.child(PopoverAttachment::new(Placement::BelowRight, self.render_more_menu(cx))))
                     .when_some(self.render_year_jump(cx), |el, jump| el.child(PopoverAttachment::new(Placement::BelowRight, jump))),
             );
-        let secondary_tz_active = self
-            .options
-            .secondary_timezone
-            .as_deref()
-            .is_some_and(calendar::is_valid_timezone);
         let horizon_banner = match self.mode {
             CalendarMode::Week => {
                 let target = self.displayed_week_horizon(cx);
@@ -1234,8 +1255,15 @@ impl Render for CalendarView {
             }
             _ => None,
         };
-        let has_month_banner = self.mode == CalendarMode::Month && horizon_banner.is_some();
-        let calendar = v_flex()
+        let (toolbar, horizon_banner, calendar) = if compact {
+            (
+                self.render_compact_header(today, window, cx).into_any_element(),
+                None,
+                self.render_compact_content(today, horizon_banner, window, cx),
+            )
+        } else {
+            let has_month_banner = self.mode == CalendarMode::Month && horizon_banner.is_some();
+            let calendar = v_flex()
             .opacity(transition.opacity)
             .flex_1()
             .min_w_0()
@@ -1245,7 +1273,7 @@ impl Render for CalendarView {
                     .flex_none()
                     .h(px(WEEKDAY_HEADER_HEIGHT))
                     .when(self.mode.is_timed(), |el| {
-                        el.child(div().w(if secondary_tz_active { px(108.) } else { px(56.) }).flex_none())
+                        el.child(div().w(self.timeline_layout().gutter).flex_none())
                     })
                     .when(matches!(self.mode, CalendarMode::Month | CalendarMode::MultiWeek(_)) && calendar::week_numbers(cx), |el| {
                         el.child(div().w(px(WEEK_NUMBER_WIDTH)).flex_none())
@@ -1281,6 +1309,9 @@ impl Render for CalendarView {
         let calendar = ui::motion::reveal(
             ui::motion::offset(calendar, transition.dx, transition.dy), transition.focus, transition.extent,
         );
+            (toolbar.into_any_element(), horizon_banner, calendar.into_any_element())
+        };
+        let overlays = if compact { self.render_compact_overlays(today, window, cx) } else { Vec::new() };
         h_flex()
             .relative()
             .track_focus(&self.focus_handle)
@@ -1386,7 +1417,7 @@ impl Render for CalendarView {
             .size_full()
             .bg(theme.colors().calendar_background)
             .text_color(theme.colors().text)
-            .when(sidebar > 0., |el| {
+            .when(sidebar > 0. && !compact, |el| {
                 el.child(
                     div().h_full().flex_none().w(px(sidebar::CALENDAR_SIDEBAR_WIDTH * sidebar))
                         .opacity(sidebar).overflow_hidden()
@@ -1400,8 +1431,9 @@ impl Render for CalendarView {
                     .child(calendar),
             )
             .children(arrange)
+            .children(overlays)
             .children(self.saved_hint.as_ref().map(|(message, _)| {
-                div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().px_4()
+                div().absolute().bottom(self.floating_clearance()).left_0().right_0().flex().justify_center().px_4()
                     .child(
                         ui::motion::appear("calendar-save", div().debug_selector(|| "calendar-saved-hint".to_owned())
                             .px_4().py_3().rounded(px(8.))
@@ -1437,3 +1469,7 @@ struct EventBar {
 
 #[cfg(all(test, debug_assertions))]
 mod tests;
+
+// On Windows Fern takes fingers from the window's own messages, so simulated ones don't count as touch.
+#[cfg(all(test, debug_assertions, not(windows)))]
+mod compact_tests;

@@ -9,6 +9,8 @@ use crate::task_rows;
 
 use super::{AGENDA_DAYS, CalendarView, EventBar, OpenTask};
 
+pub(super) type AgendaDays = std::collections::BTreeMap<NaiveDate, (Vec<fern_core::agenda::AgendaItem>, Vec<EventBar>)>;
+
 impl CalendarView {
     /// An event's row in the Agenda, as a task's: its time, the calendar's dot and a card in the
     /// calendar's color, which opens the event's card.
@@ -45,27 +47,41 @@ impl CalendarView {
             .into_any_element()
     }
 
-    /// The original's Agenda: a row per day — the day, "All Day" or the time, a circle and a
-    /// card per task — with a heading where a new month starts, and today always shown.
-    pub(super) fn render_agenda(&self, today: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
-        let strings = i18n::t(cx);
-        let theme = cx.theme().clone();
+    pub(super) fn render_countdown_card(&self, countdown: &fern_core::Countdown, date: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
+        popover(cx)
+            .w(px(220.))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.open_countdown = None;
+                cx.notify();
+            }))
+            .child(crate::countdown_view::render_summary(countdown, date, cx))
+            .into_any_element()
+    }
+
+    /// The Agenda's tasks and countdowns with the subscribed calendars' events: those on their
+    /// first day, or on the Agenda's first for one begun before.
+    pub(super) fn agenda_days(&self, today: NaiveDate, cx: &App) -> AgendaDays {
         let start = self.agenda_start();
-        let mut days: std::collections::BTreeMap<
-            NaiveDate,
-            (Vec<fern_core::agenda::AgendaItem>, Vec<EventBar>),
-        > = std::collections::BTreeMap::new();
+        let mut days = AgendaDays::new();
         for (date, items) in &self.agenda {
             days.entry(*date).or_default().0 = items.clone();
         }
         if start == today {
             days.entry(today).or_default();
         }
-        // The subscribed calendars' events on their first day (or the Agenda's first, for one
-        // begun before), with a day of their own where there are no tasks.
         for event in self.events_between(start, start + chrono::Duration::days(AGENDA_DAYS), cx) {
             days.entry(event.start.max(start)).or_default().1.push(event);
         }
+        days
+    }
+
+    /// The original's Agenda: a row per day — the day, "All Day" or the time, a circle and a
+    /// card per task — with a heading where a new month starts, and today always shown.
+    pub(super) fn render_agenda(&self, today: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
+        let strings = i18n::t(cx);
+        let theme = cx.theme().clone();
+        let start = self.agenda_start();
+        let days = self.agenda_days(today, cx);
         let mut month = calendar::month_start(start);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (date, (items, day_events)) in days {
@@ -246,14 +262,7 @@ impl CalendarView {
                                         |el, shown| {
                                             el.relative().child(PopoverAttachment::new(
                                                 Placement::BelowRight,
-                                                popover(cx)
-                                                    .w(px(220.))
-                                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                                        this.open_countdown = None;
-                                                        cx.notify();
-                                                    }))
-                                                    .child(crate::countdown_view::render_summary(shown, date, cx))
-                                                    .into_any_element(),
+                                                self.render_countdown_card(shown, date, cx),
                                             ))
                                         },
                                     ),

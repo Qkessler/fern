@@ -307,6 +307,17 @@ impl CalendarView {
         cx.notify();
     }
 
+    /// Opens one of the details' pickers: over the calendar in a compact window, and otherwise
+    /// with the task in the list.
+    pub(super) fn pick_in_details(&mut self, id: Id, picker: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_compact() {
+            cx.emit(OpenTaskPicker(id, picker));
+            return;
+        }
+        self.open_card(id, self.anchor, cx);
+        self.detail.update(cx, |detail, cx| detail.start(picker, window, cx));
+    }
+
     /// The header's "…" menu, as the original's: View Options and Arrange Tasks.
     pub(super) fn render_more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
@@ -314,7 +325,7 @@ impl CalendarView {
             ListItem::new(id)
                 .height(px(34.))
                 .start_slot(Icon::new(icon).color(Color::Muted))
-                .child(Label::new(label))
+                .child(div().test_id(|| id.to_owned()).child(Label::new(label)))
         };
         popover(cx)
             .min_w(px(184.))
@@ -322,6 +333,13 @@ impl CalendarView {
                 this.more_menu = false;
                 cx.notify();
             }))
+            .when(self.is_compact(), |el| {
+                el.child(row("calendar-filters", IconName::Funnel, strings.filters).on_click(cx.listener(|this, _, _, cx| {
+                    this.more_menu = false;
+                    this.compact.filters_open = true;
+                    cx.notify();
+                })))
+            })
             .child(
                 row("calendar-view-options", IconName::Settings2, strings.view_options)
                     .on_click(cx.listener(|this, _, _, cx| this.open_options(Page::Main, cx))),
@@ -393,7 +411,7 @@ impl CalendarView {
         let theme = cx.theme().clone();
         div()
             .id("calendar-task-card")
-            .debug_selector(|| "calendar-task-card".to_owned())
+            .test_id(|| "calendar-task-card".to_owned())
             .occlude()
             .w(px(CARD_WIDTH))
             .h(px(CARD_HEIGHT))
@@ -471,10 +489,10 @@ impl CalendarView {
             return;
         }
         match action {
-            MenuAction::Due(None) => cx.emit(OpenTaskPicker(id, "due")),
-            MenuAction::Deadline(None) => cx.emit(OpenTaskPicker(id, "deadline")),
-            MenuAction::LinkParent => cx.emit(OpenTaskPicker(id, "link-parent")),
-            MenuAction::AddSubtask => cx.emit(OpenTaskPicker(id, "subtask")),
+            MenuAction::Due(None) => self.pick_in_details(id, "due", window, cx),
+            MenuAction::Deadline(None) => self.pick_in_details(id, "deadline", window, cx),
+            MenuAction::LinkParent => self.pick_in_details(id, "link-parent", window, cx),
+            MenuAction::AddSubtask => self.pick_in_details(id, "subtask", window, cx),
             MenuAction::Focus(stopwatch) => cx.emit(crate::task_detail::StartFocus(id, task.title, stopwatch)),
             MenuAction::CopyLink => cx.write_to_clipboard(gpui::ClipboardItem::new_string(fern_core::link::task_link(id))),
             MenuAction::StickyNote => crate::sticky_opener::open_sticky_note(self.store.clone(), id, cx),
@@ -658,15 +676,15 @@ impl CalendarView {
                     let is_current = today.year() == picker_year && today.month() == month_num;
                     div()
                         .flex_1()
-                        .h(px(40.))
+                        .h(touch_size(px(40.), cx))
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(
                             div()
                                 .id(SharedString::from(format!("calendar-month-pick-{picker_year}-{month_num}")))
-                                .debug_selector(move || format!("calendar-month-pick-{picker_year}-{month_num}"))
-                                .size(px(38.))
+                                .test_id(move || format!("calendar-month-pick-{picker_year}-{month_num}"))
+                                .size(touch_size(px(38.), cx))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
@@ -704,6 +722,7 @@ impl CalendarView {
             (CalendarMode::Year, strings.year, "Y/4"),
             (CalendarMode::Agenda, strings.agenda, "A/5"),
         ];
+        let touch = crate::touch::active(cx);
 
         popover(cx)
             .debug_selector(|| "calendar-mode-menu".to_owned())
@@ -713,8 +732,9 @@ impl CalendarView {
                 cx.notify();
             }))
             .children(items.into_iter().map(|(mode, label, hint)| {
-                self.mode_item(mode, label, cx)
-                    .end_slot(Label::new(hint).size(LabelSize::XSmall).color(Color::Muted))
+                self.mode_item(mode, label, cx).when(!touch, |item| {
+                    item.end_slot(Label::new(hint).size(LabelSize::XSmall).color(Color::Muted))
+                })
             }))
             .child(div().py_1().child(Divider::horizontal()))
             .child(self.render_multi_mode_item(CalendarMode::MultiDay(self.multi_days), cx))
@@ -728,7 +748,11 @@ impl CalendarView {
             .start_slot(div().w(px(14.)).when(selected, |el| {
                 el.child(Icon::new(IconName::Check).size(IconSize::XSmall).color(Color::Accent))
             }))
-            .child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Accent } else { Color::Default }))
+            .child(
+                div()
+                    .test_id(|| format!("calendar-mode-{mode:?}").to_lowercase())
+                    .child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Accent } else { Color::Default })),
+            )
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
     }
 

@@ -24,6 +24,8 @@ pub(super) const WEEKDAY_HEADER_HEIGHT: f32 = 22.;
 const HORIZON_BANNER_HEIGHT: f32 = 38.;
 const DAY_HEADER_HEIGHT: f32 = 26.;
 pub(super) const DAY_ITEM_HEIGHT: f32 = 18.;
+/// From here on an item has room for the larger text.
+const TALL_ITEM_HEIGHT: f32 = 30.;
 pub(super) const DAY_ITEM_GAP: f32 = 2.;
 const DAY_TOP_PADDING: f32 = 4.;
 /// The week-number column of the month grid.
@@ -304,12 +306,13 @@ impl CalendarView {
         buckets: &DayBuckets<'_>,
         date: NaiveDate,
         today: NaiveDate,
+        height: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let habits = buckets.habits.get(&date).map(Vec::as_slice).unwrap_or(&[]);
         let focus = buckets.focus.get(&date).map(Vec::as_slice).unwrap_or(&[]);
         let countdowns = buckets.countdowns.get(&date).map(Vec::as_slice).unwrap_or(&[]);
-        self.render_day_extras_from(date, today, habits, focus, countdowns, cx)
+        self.render_day_extras_from(date, today, habits, focus, countdowns, height, cx)
     }
 
     pub(super) fn day_extras(&self, date: NaiveDate, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -336,23 +339,26 @@ impl CalendarView {
             .iter()
             .filter(|c| !c.archived && self.options.shows_countdown(c, date))
             .collect();
-        self.render_day_extras_from(date, today, &habits, &focus, &countdowns, cx)
+        self.render_day_extras_from(date, today, &habits, &focus, &countdowns, DAY_ITEM_HEIGHT, cx)
     }
 
-    fn render_day_extras_from(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_day_extras_from(
         &self,
         date: NaiveDate,
         today: NaiveDate,
         habits: &[(&fern_core::Habit, Option<&fern_core::Checkin>)],
         focus: &[&fern_core::FocusSession],
         countdowns: &[&fern_core::Countdown],
+        height: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
+        let text = if height >= TALL_ITEM_HEIGHT { LabelSize::Default } else { LabelSize::XSmall };
         let bar = |tint: gpui::Hsla| {
             h_flex()
-                .h(px(18.))
+                .h(px(height))
                 .flex_none()
                 .gap_1()
                 .px_1()
@@ -393,7 +399,7 @@ impl CalendarView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Label::new(habit.name.clone()).size(LabelSize::XSmall).truncate()),
+                                    .child(Label::new(habit.name.clone()).size(text).truncate()),
                             )
                             .when_some(time_badge, |el, t| {
                                 el.child(Label::new(t).size(LabelSize::XSmall).color(Color::Muted))
@@ -419,7 +425,7 @@ impl CalendarView {
             let start = chrono::DateTime::from_timestamp_millis(session.started_at).map(|t| t.with_timezone(&Local).time());
             items.push(
                 h_flex()
-                    .h(px(18.))
+                    .h(px(height))
                     .flex_none()
                     .gap_1()
                     .px_1()
@@ -431,7 +437,7 @@ impl CalendarView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Label::new(session.title.clone()).size(LabelSize::XSmall).color(Color::Muted).truncate()),
+                            .child(Label::new(session.title.clone()).size(text).color(Color::Muted).truncate()),
                     )
                     .when_some(start, |el, start| {
                         el.child(Label::new(calendar::format_time(start, strings, cx)).size(LabelSize::XSmall).color(Color::Muted))
@@ -449,7 +455,7 @@ impl CalendarView {
             items.push(
                 bar(tint)
                     .child(div().size(px(6.)).flex_none().rounded_full().bg(tint))
-                    .child(Label::new(countdown.name.clone()).size(LabelSize::XSmall).truncate())
+                    .child(Label::new(countdown.name.clone()).size(text).truncate())
                     .into_any_element(),
             );
         }
@@ -542,7 +548,7 @@ impl CalendarView {
         let editor = self.task_editor.as_ref().filter(|editor| editor.day == Some(date));
         v_flex()
             .id(SharedString::from(format!("calendar-day-{date}")))
-            .debug_selector(move || format!("calendar-day-{date}"))
+            .test_id(move || format!("calendar-day-{date}"))
             .relative()
             .flex_1()
             .min_w_0()
@@ -730,7 +736,10 @@ impl CalendarView {
                             .truncate(),
                     ),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.open_card(id, date, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_card(id, date, cx);
+            }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -738,7 +747,7 @@ impl CalendarView {
                     window.focus(&this.focus_handle, cx);
                 }),
             )
-            .when(self.card.is_some_and(|card| card.anchor == id && card.day == date), |el| {
+            .when(self.shows_card_beside(id, date), |el| {
                 let column = calendar::week_of(date, cx).iter().position(|d| *d == date).unwrap_or(0);
                 let placement = if column < 3 { Placement::RightOf } else { Placement::LeftOf };
                 el.relative().child(PopoverAttachment::new(placement, self.render_card(cx)))
@@ -777,6 +786,16 @@ impl CalendarView {
         let wont_do = task.is_wont_do();
         let tint = self.task_tint(task, &theme);
         let modern = self.options.modern;
+        let narrow = day.is_some() && self.has_narrow_columns();
+        // A finger would grab an edge or tick a task off when it means to open it.
+        let touch = crate::touch::active(cx);
+        let completes = !touch || !self.has_many_columns();
+        let shows_first_day = edges.resize_start;
+        let edges = BarEdges {
+            resize_start: edges.resize_start && !touch,
+            resize_end: edges.resize_end && !touch,
+            ..edges
+        };
         let has_any_resize = edges.resize_start || edges.resize_end;
         let dragged = DraggedTask {
             id,
@@ -793,7 +812,9 @@ impl CalendarView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(completes, |el| {
+                    el.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                })
                 .child(
                     Checkbox::new(SharedString::from(format!("calendar-task-checkbox-{id}-{seg_key}")))
                         .size(px(12.))
@@ -802,10 +823,12 @@ impl CalendarView {
                         .dismissed(wont_do)
                         .lines(task.checklist.is_some())
                         .tint(task_rows::priority_color(task.priority, &theme))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_task_completed(id, !completed && !wont_do, cx);
-                        })),
+                        .when(completes, |checkbox| {
+                            checkbox.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_task_completed(id, !completed && !wont_do, cx);
+                            }))
+                        }),
                 )
                 .into_any_element()
         };
@@ -846,19 +869,19 @@ impl CalendarView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .items_center()
+            .map(|el| if narrow { el.items_start() } else { el.items_center() })
             .gap_1()
             .tooltip(ui::Tooltip::text(tip))
             .when(has_any_resize, |el| {
                 el.on_drag(dragged.clone(), |d, _, _, cx| cx.new(|_| d.clone()))
             })
-            .child(marker)
+            .when(!narrow, |el| el.child(marker))
             .when(
                 self.options.show_deadlines
                     && task.deadline.is_some_and(|dl| {
                         day == Some(dl)
                             || (edges.span_cols.is_some()
-                                && edges.resize_start
+                                && shows_first_day
                                 && calendar_year::task_span_contains(task, dl))
                     }),
                 |el| {
@@ -881,24 +904,30 @@ impl CalendarView {
                     .flex_1()
                     .min_w_0()
                     .when(done, |el| el.line_through())
-                    .child(
-                        Label::new(title)
-                            .size(LabelSize::XSmall)
-                            .color(if done { Color::Muted } else { Color::Default })
-                            .truncate(),
-                    ),
+                    .map(|el| {
+                        let color = if done { Color::Muted } else { Color::Default };
+                        if narrow {
+                            return el
+                                .text_size(px(10.))
+                                .line_height(px(12.))
+                                .text_color(color.color(cx))
+                                .child(title);
+                        }
+                        el.child(Label::new(title).size(LabelSize::XSmall).color(color).truncate())
+                    }),
             );
         h_flex()
             .id(SharedString::from(format!("calendar-task-{id}-{seg_key}")))
-            .debug_selector(|| format!("calendar-task-{id}"))
+            .test_id(|| format!("calendar-task-{id}"))
             .when(!has_any_resize, |el| {
                 el.on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             })
             .h(px(18.))
             .flex_none()
             .gap_0p5()
-            .pl(if edges.resize_start { px(0.) } else { px(4.) })
-            .pr(if edges.resize_end { px(0.) } else { px(4.) })
+            .when(narrow, |el| el.overflow_hidden())
+            .pl(if edges.resize_start { px(0.) } else if narrow { px(2.) } else { px(4.) })
+            .pr(if edges.resize_end || narrow { px(0.) } else { px(4.) })
             .when(!edges.continues_left, |el| el.rounded_tl(px(3.)).rounded_bl(px(3.)))
             .when(!edges.continues_right, |el| el.rounded_tr(px(3.)).rounded_br(px(3.)))
             .cursor_pointer()
@@ -925,7 +954,7 @@ impl CalendarView {
             )
             // As in the original, the card opens on the bar's left, or on its right in the first
             // days of the week, where there is no room.
-            .when_some(day.filter(|d| self.card.is_some_and(|card| card.anchor == id && card.day == *d)), |el, day| {
+            .when_some(day.filter(|day| self.shows_card_beside(id, *day)), |el, day| {
                 let column = calendar::week_of(day, cx).iter().position(|d| *d == day).unwrap_or(0);
                 let span_cols = edges.span_cols.unwrap_or(1);
                 let placement = if span_cols >= 4 || (span_cols >= 3 && (2..=3).contains(&column)) {
@@ -946,13 +975,14 @@ impl CalendarView {
         visible_days: &[NaiveDate],
         row_bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
         top_offset: f32,
+        bar_height: f32,
         left_inset: f32,
         right_inset: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let num_cols = visible_days.len().max(1);
         let span_cols = seg.end_col - seg.start_col + 1;
-        let top_y = top_offset + seg.lane as f32 * (DAY_ITEM_HEIGHT + DAY_ITEM_GAP);
+        let top_y = top_offset + seg.lane as f32 * (bar_height + DAY_ITEM_GAP);
         let left_frac = seg.start_col as f32 / num_cols as f32;
         let width_frac = span_cols as f32 / num_cols as f32;
         let edges = BarEdges::from_segment(&seg);
@@ -971,9 +1001,11 @@ impl CalendarView {
         let bar: AnyElement = match seg.kind {
             SpanKind::Task(task) => self
                 .task_bar_with_edges(task, Some(start_date), edges, cx)
+                .h(px(bar_height))
                 .into_any_element(),
             SpanKind::Event(event) => self
                 .event_bar_with_edges(event, start_date, edges, cx)
+                .h(px(bar_height))
                 .into_any_element(),
         };
 
@@ -987,7 +1019,7 @@ impl CalendarView {
             .top(px(top_y))
             .left(gpui::relative(left_frac))
             .w(gpui::relative(width_frac))
-            .h(px(DAY_ITEM_HEIGHT))
+            .h(px(bar_height))
             .pl(pl)
             .pr(pr)
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -1023,7 +1055,7 @@ impl CalendarView {
             .zip(shown_weeks.last())
             .map(|(first_w, last_w)| self.bucket_range(first_w[0], last_w[6], today, cx));
         let banner_height = if has_horizon_banner { HORIZON_BANNER_HEIGHT } else { 0. };
-        let grid_height = window.viewport_size().height
+        let grid_height = ui::adaptive::visible_bounds(window).size.height
             - crate::title_bar::header_inset(window, cx)
             - crate::title_bar::frame_vertical_inset(window)
             - px(CALENDAR_HEADER_HEIGHT + WEEKDAY_HEADER_HEIGHT + banner_height + 1.);
@@ -1061,7 +1093,7 @@ impl CalendarView {
                     let extras_per_day: Vec<Vec<Option<AnyElement>>> = visible_days
                         .iter()
                         .map(|&d| {
-                            self.day_extras_from_buckets(buckets, d, today, cx)
+                            self.day_extras_from_buckets(buckets, d, today, DAY_ITEM_HEIGHT, cx)
                                 .into_iter()
                                 .map(Some)
                                 .collect()
@@ -1100,6 +1132,7 @@ impl CalendarView {
                             &visible_days,
                             row_bounds.clone(),
                             lane_top_offset,
+                            DAY_ITEM_HEIGHT,
                             2.,
                             3.,
                             cx,
@@ -1108,6 +1141,7 @@ impl CalendarView {
                 }
 
                 h_flex()
+                    .w_full()
                     .flex_1()
                     .items_stretch()
                     .min_h_0()
@@ -1131,6 +1165,7 @@ impl CalendarView {
                         h_flex()
                             .relative()
                             .flex_1()
+                            .min_w_0()
                             .items_stretch()
                             .min_h_0()
                             .child(

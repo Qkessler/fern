@@ -198,16 +198,53 @@ impl TimedResize {
     }
 }
 
+/// How the hour axis and the strip over it are drawn at the calendar's width.
+pub(super) struct TimelineLayout {
+    pub(super) gutter: Pixels,
+    pub(super) day_header: f32,
+    all_day_bar: f32,
+    all_day_lanes: Option<usize>,
+    shortest_block: f32,
+}
+
 impl CalendarView {
+    pub(super) fn timeline_layout(&self) -> TimelineLayout {
+        if !self.is_compact() {
+            let secondary = self.secondary_timezone().is_some();
+            return TimelineLayout {
+                gutter: if secondary { px(108.) } else { px(56.) },
+                day_header: 26.,
+                all_day_bar: DAY_ITEM_HEIGHT,
+                all_day_lanes: None,
+                shortest_block: 18.,
+            };
+        }
+        let columns = self.has_many_columns();
+        TimelineLayout {
+            gutter: px(if columns { 42. } else { 48. }),
+            day_header: if columns { 44. } else { 0. },
+            all_day_bar: if columns { 22. } else { 36. },
+            all_day_lanes: columns.then_some(3),
+            shortest_block: if columns { 22. } else { 30. },
+        }
+    }
+
+    /// The second time zone on the hour axis, where there is room for it.
+    fn secondary_timezone(&self) -> Option<&'static str> {
+        if self.is_compact() {
+            return None;
+        }
+        self.options.secondary_timezone.as_deref().and_then(calendar::canonical_timezone_name)
+    }
+
     pub(super) fn render_week(&self, today: NaiveDate, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let week = self.shown_days(cx);
-        let secondary_tz = self
-            .options
-            .secondary_timezone
-            .as_deref()
-            .and_then(calendar::canonical_timezone_name);
+        let secondary_tz = self.secondary_timezone();
+        let layout = self.timeline_layout();
+        let compact = self.is_compact();
+        let touch = crate::touch::active(cx);
         let axis_ref_day = dual_tz_reference_day(&week, self.selected_day, self.anchor, today);
         let ref_tz_diff = secondary_tz.and_then(|tz| calendar::timezone_offset_diff_minutes(axis_ref_day, &Local, tz));
         let has_dst_transition = secondary_tz.is_some_and(|tz| {
@@ -215,7 +252,7 @@ impl CalendarView {
                 .filter_map(|&d| calendar::timezone_offset_diff_minutes(d, &Local, tz))
                 .any(|diff| Some(diff) != ref_tz_diff)
         });
-        let gutter = if secondary_tz.is_some() { px(108.) } else { px(56.) };
+        let gutter = layout.gutter;
         let line = theme.colors().border_variant;
         let buckets = week
             .first()
@@ -262,7 +299,7 @@ impl CalendarView {
                 buckets
                     .as_ref()
                     .map(|b| {
-                        self.day_extras_from_buckets(b, date, today, cx)
+                        self.day_extras_from_buckets(b, date, today, layout.all_day_bar, cx)
                             .into_iter()
                             .map(Some)
                             .collect()
@@ -277,10 +314,10 @@ impl CalendarView {
             &all_day_deadlines_per_day,
             &all_day_events_per_day,
             &all_day_extras_counts,
-            None,
+            layout.all_day_lanes,
         );
         let all_day_min_items = all_day_layout.visible_lanes;
-        let all_day_top_offset = 26. + DAY_ITEM_GAP;
+        let all_day_top_offset = layout.day_header + DAY_ITEM_GAP;
         let all_day_spanning: Vec<AnyElement> = all_day_layout
             .spanning
             .into_iter()
@@ -290,6 +327,7 @@ impl CalendarView {
                     &week,
                     all_day_bounds.clone(),
                     all_day_top_offset,
+                    layout.all_day_bar,
                     3.,
                     2.,
                     cx,
@@ -302,7 +340,8 @@ impl CalendarView {
             .copied()
             .zip(all_day_layout.columns)
             .zip(all_day_extras_per_day)
-            .map(|((date, mut col_slots), mut extras)| {
+            .zip(all_day_layout.hidden)
+            .map(|(((date, mut col_slots), mut extras), hidden)| {
                 let accent = theme.colors().accent;
                 let warning = theme.status().warning;
                 if col_slots.len() < all_day_min_items {
@@ -311,20 +350,20 @@ impl CalendarView {
                 let tasks: Vec<AnyElement> = col_slots
                     .into_iter()
                     .map(|slot| match slot {
-                        CellSlot::Spacer => div().h(px(DAY_ITEM_HEIGHT)).flex_none().into_any_element(),
+                        CellSlot::Spacer => div().h(px(layout.all_day_bar)).flex_none().into_any_element(),
                         CellSlot::Item(CellItem::Task(t)) => {
-                            self.task_bar_with_resize(t, Some(date), true, cx).into_any_element()
+                            self.task_bar_with_resize(t, Some(date), true, cx).h(px(layout.all_day_bar)).into_any_element()
                         }
                         CellSlot::Item(CellItem::Deadline(t)) => {
-                            self.deadline_bar(t, date, today, cx).into_any_element()
+                            self.deadline_bar(t, date, today, cx).h(px(layout.all_day_bar)).into_any_element()
                         }
                         CellSlot::Item(CellItem::Event(e)) => {
-                            self.event_bar(e, date, cx).into_any_element()
+                            self.event_bar(e, date, cx).h(px(layout.all_day_bar)).into_any_element()
                         }
                         CellSlot::Item(CellItem::Extra(idx)) => extras
                             .get_mut(idx)
                             .and_then(Option::take)
-                            .unwrap_or_else(|| div().h(px(DAY_ITEM_HEIGHT)).flex_none().into_any_element()),
+                            .unwrap_or_else(|| div().h(px(layout.all_day_bar)).flex_none().into_any_element()),
                     })
                     .collect();
                 v_flex()
@@ -358,17 +397,28 @@ impl CalendarView {
                         }
                     }))
                     .on_drop(cx.listener(move |this, event: &DraggedEvent, _, cx| this.move_event_to_day(event, date, cx)))
-                    .child(
+                    .when(layout.day_header > 0., |el| el.child(
                         h_flex()
-                            .h(px(26.))
+                            .h(px(layout.day_header))
                             .px_1()
                             .gap_1()
+                            .id(SharedString::from(format!("calendar-day-header-{date}")))
+                            .when(compact, |el| {
+                                el.justify_center()
+                                    .px_0()
+                                    .test_id(|| format!("calendar-day-header-{date}"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_day(date, cx);
+                                    }))
+                            })
                             .child(
                                 div()
                                     .id(SharedString::from(format!("calendar-select-day-{date}")))
-                                    .min_w(px(22.))
-                                    .h(px(22.))
-                                    .px_1()
+                                    .debug_selector(move || format!("calendar-select-day-{date}"))
+                                    .map(|el| {
+                                        if compact { el.size(px(32.)) } else { el.min_w(px(22.)).h(px(22.)).px_1() }
+                                    })
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -378,7 +428,9 @@ impl CalendarView {
                                     .when(date != today && self.selected_day == Some(date), |el| {
                                         el.bg(theme.colors().element_selected)
                                     })
-                                    .on_click(cx.listener(move |this, _, _, cx| this.select_day(date, cx)))
+                                    .when(!compact, |el| {
+                                        el.on_click(cx.listener(move |this, _, _, cx| this.select_day(date, cx)))
+                                    })
                                     .child(Label::new(date.day().to_string()).centered().weight(FontWeight::SEMIBOLD)
                                         .when(date == today, |label| label.color(Color::OnAccent))),
                             )
@@ -394,8 +446,20 @@ impl CalendarView {
                                     )
                                 },
                             ),
-                    )
+                    ))
                     .children(tasks)
+                    .when(hidden > 0, |el| {
+                        el.child(
+                            div()
+                                .id(SharedString::from(format!("week-more-{date}")))
+                                .h(px(layout.all_day_bar))
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .child(Label::new(format!("+{hidden}")).size(LabelSize::XSmall).color(Color::Accent))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_day(date, cx))),
+                        )
+                    })
                     .into_any_element()
             })
             .collect();
@@ -403,7 +467,7 @@ impl CalendarView {
         let all_day = h_flex()
             .flex_none()
             .items_stretch()
-            .min_h(px(64.))
+            .when(!compact, |el| el.min_h(px(64.)))
             .border_b_1()
             .border_color(line)
             .child(
@@ -545,7 +609,7 @@ impl CalendarView {
                 let (from, to) = preview.map_or((orig_from, orig_to), TimedResize::snapped_range);
                 let top = week_axis::offset(from);
                 // A span is drawn as a block from its start to its end; a point in time as a bar.
-                let height = (week_axis::offset(to) - top).max(18.);
+                let height = (week_axis::offset(to) - top).max(layout.shortest_block);
                 intervals.push(TimedInterval { start: top, end: top + height });
                 column_items.push(TimedColumnItem::Task { task: t, orig_from, orig_to, top, height });
             }
@@ -565,7 +629,7 @@ impl CalendarView {
                     _ => minutes_to_time(time_to_minutes(from) + 30),
                 };
                 let top = week_axis::offset(from);
-                let height = (week_axis::offset(to) - top).max(18.);
+                let height = (week_axis::offset(to) - top).max(layout.shortest_block);
                 intervals.push(TimedInterval { start: top, end: top + height });
                 column_items.push(TimedColumnItem::Event { event: event.clone(), top, height });
             }
@@ -615,7 +679,7 @@ impl CalendarView {
                                         .relative()
                                         .size_full()
                                         .child(self.task_bar(t, Some(date), cx).size_full().items_start().pt(px(1.)))
-                                        .when(can_resize_start, |el| {
+                                        .when(can_resize_start && !touch, |el| {
                                             el.child(
                                                 div()
                                                     .id(SharedString::from(format!("timed-resize-top-{id}-{date}")))
@@ -631,7 +695,7 @@ impl CalendarView {
                                                     })),
                                             )
                                         })
-                                        .when(can_resize_end, |el| {
+                                        .when(can_resize_end && !touch, |el| {
                                             el.child(
                                                 div()
                                                     .id(SharedString::from(format!("timed-resize-bot-{id}-{date}")))
@@ -673,7 +737,8 @@ impl CalendarView {
             let col_top = Rc::new(Cell::new(None::<Pixels>));
             let col_top_capture = col_top.clone();
             let col_top_task = col_top.clone();
-            let col_top_event = col_top;
+            let col_top_event = col_top.clone();
+            let col_top_tap = col_top;
             let drop_indicator_time = cx
                 .has_active_drag()
                 .then(|| self.timed_drop_hover.filter(|(d, _)| *d == date).map(|(_, t)| t))
@@ -737,7 +802,14 @@ impl CalendarView {
                     .absolute()
                     .inset_0(),
                 )
-                .when(!cx.has_active_drag() && self.timed_resize.is_none(), |el| el.child(hour_guide(accent)))
+                .when(touch || compact, |el| {
+                    el.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        let Some(top) = col_top_tap.get() else { return };
+                        let time = week_axis::time_at_offset(f32::from(event.position().y - top));
+                        this.open_timed_task_editor(date, time.with_minute(0).unwrap_or(time), window, cx);
+                    }))
+                })
+                .when(!touch && !cx.has_active_drag() && self.timed_resize.is_none(), |el| el.child(hour_guide(accent)))
                 .children(hour_lines)
                 .children(timed_blocks)
                 // The original's red line at the current time, with a dot positioned cleanly inside
@@ -773,12 +845,13 @@ impl CalendarView {
             .min_h_0()
             .border_t_1()
             .border_color(line)
-            .child(all_day)
+            .child(if compact { self.render_compact_all_day(all_day.into_any_element()) } else { all_day.into_any_element() })
             .child(
                 v_scroll(
                     "week-scroll-bar",
                     div()
                         .id("week-scroll")
+                        .when(compact, |el| el.pb(self.floating_clearance()))
                         .child(
                             h_flex()
                                 .items_start()
