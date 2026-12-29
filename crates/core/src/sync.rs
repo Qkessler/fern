@@ -324,6 +324,15 @@ impl Store {
         Ok(id)
     }
 
+    /// Call this after opening an older copy of the database. The server never returns what a device
+    /// sent itself, so under the old id it would keep back every edit made since the copy.
+    pub fn rejoin_sync(&self) -> Result<()> {
+        self.in_tx(|| {
+            self.set_setting(SYNC_DEVICE, &uuid::Uuid::now_v7().to_string())?;
+            self.set_setting(SYNC_SEEN, "0")
+        })
+    }
+
     fn sync_number(&self, key: &str) -> Result<i64> {
         Ok(self.setting(key)?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
