@@ -104,7 +104,37 @@ fn snapshot(store: &Store) -> anyhow::Result<Value> {
         .into_iter()
         .map(|timer| json!({ "id": timer.id, "name": timer.name, "minutes": timer.minutes }))
         .collect();
-    Ok(json!({ "tasks": tasks, "lists": lists, "focusSessions": focus_sessions, "focusTimers": focus_timers }))
+    let mut habits = Vec::new();
+    for habit in store.habits()? {
+        let checkins: Vec<_> = store
+            .checkin_records(habit.id)?
+            .into_iter()
+            .map(|record| {
+                json!({
+                    "date": record.date.to_string(),
+                    "amount": record.value,
+                    "done": record.is_done(),
+                    "note": record.note,
+                    "mood": record.mood,
+                })
+            })
+            .collect();
+        habits.push(json!({
+            "id": habit.id,
+            "name": habit.name,
+            "goal": habit.goal.map(|goal| json!({ "amount": goal.amount, "unit": goal.unit })),
+            "reminders": habit.reminders.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "archived": habit.archived,
+            "checkins": checkins,
+        }));
+    }
+    Ok(json!({
+        "tasks": tasks,
+        "lists": lists,
+        "focusSessions": focus_sessions,
+        "focusTimers": focus_timers,
+        "habits": habits,
+    }))
 }
 
 fn expose(hooks: &Object, name: &str, read: impl Fn() -> anyhow::Result<Value> + 'static) {
