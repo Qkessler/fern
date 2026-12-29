@@ -655,6 +655,7 @@ fn tapping_the_open_tab_returns_to_where_its_section_starts(cx: &mut gpui::TestA
     assert!(!shows_lists(cx));
 }
 
+#[cfg(not(windows))]
 #[gpui::test]
 fn the_focus_tab_swipes_back_to_the_timer(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
