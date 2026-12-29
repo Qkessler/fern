@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 export const seeded = true;
 
 const SEEDED = "Read 20 pages";
+const EDITED = "Read 30 pages";
 const NEW = "Stretch for ten minutes after every long call";
 const NOTE = "Two chapters on the train, then a few more pages in the evening. The book picks up once the second "
   + "story starts, so tomorrow it may well be forty pages instead of twenty.";
@@ -129,11 +130,29 @@ export async function run({ fern, screenshot }) {
   await shoot("log");
   await fern.tap("habit-log-save");
   await habit(SEEDED, (changed) => on(today)(changed)?.note === NOTE && on(today)(changed).mood === 50);
+  await shoot("logged");
   await fern.tap("habit-detail-more");
   await fern.element("habit-archive-entry");
   await shoot("menu");
+  await fern.tap("habit-edit-entry");
+  await fern.fill("habit-edit-name", EDITED);
+  await fern.tap("habit-edit-save");
+  await habit(EDITED);
+  await fern.waitUntilGone("habit-edit-save");
+  if (fern.touch) {
+    await goBack();
+    await fern.openMenu(`habit-row-${created.id}`);
+    await fern.element("habit-move-up");
+    await shoot("habit-menu");
+    await fern.tap("habit-move-up");
+    await fern.waitUntil("the habit to move up", async () => (await fern.snapshot()).habits.at(-2).id === created.id);
+    await fern.press("Escape");
+    await fern.waitUntilGone("habit-move-up");
+    await fern.tap(`habit-row-${seeded.id}`);
+  }
+  await fern.tap("habit-detail-more");
   await fern.tap("habit-archive-entry");
-  await habit(SEEDED, (changed) => changed.archived);
+  await habit(EDITED, (changed) => changed.archived);
   await fern.waitUntilGone(`habit-row-${seeded.id}`);
 
   await fern.tap("habit-title");

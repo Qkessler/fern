@@ -18,6 +18,9 @@ use crate::modal::{day_unit_str, frequency_label};
 use crate::panes::{control_label, is_touch, named};
 use crate::{ConfirmAction, DetailSubmenu, HabitView, STREAK_BEST_SETTING, StartFocus, avatar};
 
+/// How many of the chart's bars on either side of a tap may have been meant.
+const BARS_UNDER_A_FINGER: usize = 2;
+
 impl HabitView {
     pub(crate) fn render_detail(
         &self,
@@ -954,6 +957,15 @@ impl HabitView {
             .chart_day
             .filter(|day| touch && *day >= first && *day < next)
             .map(|day| (day - first).num_days() as usize);
+        // A bar is narrower than a finger, which means the nearest one with anything in it.
+        let nearest = |index: usize| {
+            (index.saturating_sub(BARS_UNDER_A_FINGER)..=(index + BARS_UNDER_A_FINGER).min(days_in_month - 1))
+                .filter(|other| values[*other] > 0.)
+                .min_by_key(|other| other.abs_diff(index))
+                .unwrap_or(index)
+        };
+        let tapped: Vec<NaiveDate> =
+            (0..days_in_month).map(|index| first + chrono::Duration::days(nearest(index) as i64)).collect();
         let heading = told.map_or_else(|| format!("{goal_str}{unit_suffix}"), |index| tips[index].clone());
 
         v_flex()
@@ -1025,7 +1037,7 @@ impl HabitView {
                         .size_full(),
                     )
                     .child(h_flex().absolute().inset_0().children(tips.into_iter().enumerate().map(|(index, tip)| {
-                        let day = first + chrono::Duration::days(index as i64);
+                        let day = tapped[index];
                         let bar = div()
                             .id(SharedString::from(format!("habit-goal-bar-{index}")))
                             .test_id(move || format!("habit-goal-bar-{index}"))

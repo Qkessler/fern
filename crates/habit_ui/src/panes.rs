@@ -1,6 +1,7 @@
 //! How the habits and a habit's details share the window: one at a time in a compact window, side
 //! by side in a wider one. Also what a dialog becomes where it would not fit.
 
+use chrono::Local;
 use fern_core::Id;
 use fern_core::habit::HabitSection;
 use gpui::{Entity, Focusable as _, FontWeight, anchored, deferred, point};
@@ -8,10 +9,10 @@ use ui::prelude::*;
 use ui::{BottomSheet, FloatingActionButton, InputMode, Modal, PaneStack, WidthClass};
 
 use desktop_common::layout::SIDEBAR_WIDTH;
-use desktop_common::text_input::TextInput;
+use desktop_common::text_input::{Submitted, TextInput};
 use fern_i18n as i18n;
 
-use crate::{ConfirmAction, HabitView, PendingFocus};
+use crate::{ConfirmAction, HabitGroupKind, HabitView, PendingFocus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pane {
@@ -24,7 +25,7 @@ const FLOATING_MARGIN: Pixels = px(16.);
 /// The details' largest share of a medium window, so that the habits stay readable beside them.
 const MEDIUM_DETAIL_SHARE: f32 = 0.52;
 /// Below this a card has no room for a week that a finger can hit.
-const MIN_WEEK_WIDTH: f32 = 330.;
+const MIN_WEEK_WIDTH: f32 = 372.;
 /// Confirmations lie over the sheets, and over the sheets opened from those.
 const CONFIRM_PRIORITY: usize = 3;
 
@@ -99,9 +100,19 @@ pub(crate) fn named(id: impl Into<SharedString>, content: impl IntoElement) -> D
     div().test_id(move || id.to_string()).child(content)
 }
 
-/// A row of a menu that scenarios can find.
 pub(crate) fn named_row(id: impl Into<SharedString>, content: impl IntoElement) -> Div {
     named(id, content).w_full()
+}
+
+/// Does what Return does in `input`, which not every keyboard on a phone shows as such.
+pub(crate) fn render_done_button(id: &'static str, input: &Entity<TextInput>, cx: &App) -> Option<Div> {
+    let input = input.clone();
+    is_touch(cx).then(|| {
+        let button = IconButton::new(id, IconName::Check).aria_label(i18n::t(cx).save).on_click(move |_, _, cx| {
+            input.update(cx, |input, cx| cx.emit(Submitted(input.text().to_owned())));
+        });
+        named(id, button).flex_none()
+    })
 }
 
 impl HabitView {
@@ -119,7 +130,6 @@ impl HabitView {
         true
     }
 
-    /// To the top of the active habits.
     pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.panes.stack.back(self.panes.width) {
             self.selected_date = None;
@@ -263,8 +273,11 @@ impl HabitView {
 
     /// Asks whether to discard, where an open form has changes and is easily closed by accident.
     pub(crate) fn asks_before_losing_edits(&mut self, cx: &mut Context<Self>) -> bool {
-        let changed = self.log_modal.as_ref().is_some_and(|log| log.is_changed(cx))
-            || self.editing.as_ref().is_some_and(|edit| edit.is_changed(cx));
+        // A reminder's log may lie over a habit's form.
+        let changed = match &self.log_modal {
+            Some(log) => log.is_changed(cx),
+            None => self.editing.as_ref().is_some_and(|edit| edit.is_changed(cx)),
+        };
         let asks = changed && is_touch(cx);
         if asks {
             self.confirm = Some(ConfirmAction::DiscardChanges);
@@ -273,18 +286,30 @@ impl HabitView {
         asks
     }
 
-    /// Moves a habit past its neighbour in the same section, for a finger, which can't drag it.
+    /// Moves a habit past the one shown beside it, for a finger, which can't drag it.
     pub(crate) fn move_habit(&mut self, id: Id, step: isize, cx: &mut Context<Self>) {
         let Some(section) = self.habits.iter().find(|habit| habit.id == id).map(|habit| habit.section) else { return };
-        let mut order = self.section_habits(section);
-        let Some(position) = order.iter().position(|other| *other == id) else { return };
-        let Some(target) = position.checked_add_signed(step).filter(|target| *target < order.len()) else { return };
-        order.swap(position, target);
-        self.reorder_habit_drop(id, section, order.get(target + 1).copied(), cx);
+        let shown = self.shown_beside(id, cx);
+        let Some(position) = shown.iter().position(|other| *other == id) else { return };
+        let Some(neighbour) = position.checked_add_signed(step).and_then(|target| shown.get(target)) else { return };
+        let before = if step < 0 {
+            Some(*neighbour)
+        } else {
+            // A day's filter may hide habits after the neighbour. They stay behind both.
+            let in_section = self.habits.iter().filter(|habit| !habit.archived && habit.section == section);
+            in_section.map(|habit| habit.id).filter(|other| *other != id).skip_while(|other| other != neighbour).nth(1)
+        };
+        self.reorder_habit_drop(id, section, before, cx);
     }
 
-    pub(crate) fn section_habits(&self, section: HabitSection) -> Vec<Id> {
-        self.habits.iter().filter(|habit| !habit.archived && habit.section == section).map(|habit| habit.id).collect()
+    /// The habits listed together with this one, in their order.
+    pub(crate) fn shown_beside(&self, id: Id, cx: &App) -> Vec<Id> {
+        self.visible_sections(&self.habits, Local::now().date_naive(), cx)
+            .into_iter()
+            .filter(|group| matches!(group.kind, HabitGroupKind::Section { .. }))
+            .map(|group| group.habits.into_iter().map(|habit| habit.id).collect::<Vec<_>>())
+            .find(|group| group.contains(&id))
+            .unwrap_or_default()
     }
 
     pub(crate) fn move_section(&mut self, id: Id, step: isize, cx: &mut Context<Self>) {
@@ -292,11 +317,7 @@ impl HabitView {
         let Some(position) = order.iter().position(|other| *other == id) else { return };
         let Some(target) = position.checked_add_signed(step).filter(|target| *target < order.len()) else { return };
         order.swap(position, target);
-        if let Err(err) = self.store.reorder_habit_sections(&order) {
-            desktop_common::logging::log_error("habit_ui", format!("failed to reorder habit sections: {err:#}"));
-        }
-        self.notify_data_changed(cx);
-        self.reload(cx);
+        self.save_section_order(&order, cx);
     }
 
     /// "Move Up" and "Move Down" for the item at `position` of `count`. They stay in the menu at

@@ -23,13 +23,13 @@ pub(crate) struct HabitLogModal {
     pub note_input: Entity<TextInput>,
     pub auto_popped: bool,
     pub disable_auto_pop: bool,
-    /// The mood and the note when the log was opened.
-    original: (u8, String),
+    original_mood: u8,
+    original_note: String,
 }
 
 impl HabitLogModal {
     pub(crate) fn is_changed(&self, cx: &App) -> bool {
-        self.mood != self.original.0 || self.note_input.read(cx).text() != self.original.1
+        self.mood != self.original_mood || self.note_input.read(cx).text() != self.original_note
     }
 }
 
@@ -91,9 +91,7 @@ impl HabitView {
             input
         });
         cx.subscribe_in(&note_input, window, |this, _, _: &Cancelled, window, cx| {
-            this.log_modal = None;
-            this.focus_or_defer(PendingFocus::View, Some(window), cx);
-            cx.notify();
+            this.leave_log(window, cx);
         })
         .detach();
         // The mood comes first, and the keyboard would take the place of half of the form.
@@ -109,7 +107,8 @@ impl HabitView {
             note_input,
             auto_popped,
             disable_auto_pop: false,
-            original: (default_mood, initial_note),
+            original_mood: default_mood,
+            original_note: initial_note,
         });
         self.day_menu = None;
         self.card_menu = None;

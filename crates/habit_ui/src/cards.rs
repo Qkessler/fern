@@ -12,7 +12,7 @@ use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n as i18n;
 
 use crate::dialogs::ConfirmAction;
-use crate::panes::{control_label, is_touch, named_row};
+use crate::panes::{control_label, is_touch, named_row, render_done_button};
 use crate::{HabitView, IN_TODAY_SETTING, SORT_SETTING, StartFocus, avatar};
 
 pub(crate) const CARD_WIDTH: f32 = 340.;
@@ -360,13 +360,15 @@ impl HabitView {
                         match &self.renaming_section {
                             Some((_, input)) => h_flex()
                                 .w(px(if touch { 200. } else { 160. }))
-                                .h(px(if touch { 36. } else { 24. }))
+                                .h(px(if touch { 40. } else { 24. }))
                                 .px_1p5()
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(theme.colors().accent)
+                                .when(touch, |el| el.pr_0().text_size(px(16.)))
                                 .bg(theme.colors().background)
-                                .child(input.clone())
+                                .child(div().flex_1().min_w_0().child(input.clone()))
+                                .children(render_done_button("sec-rename-done", input, cx))
                                 .into_any_element(),
                             None => div().into_any_element(),
                         }
@@ -649,7 +651,7 @@ impl HabitView {
         let name = habit.name.clone();
         let archived = habit.archived;
 
-        let neighbours = self.section_habits(habit.section);
+        let neighbours = self.shown_beside(id, cx);
         let place = neighbours.iter().position(|other| *other == id).filter(|_| !self.sort_by_status && !archived);
 
         PopoverAttachment::at(

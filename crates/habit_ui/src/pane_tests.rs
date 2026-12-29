@@ -255,3 +255,51 @@ fn expanded_with_a_mouse_has_nothing_of_the_phone(cx: &mut TestAppContext) {
     assert!(screen.update(|view, _, _| view.editing.is_some()));
     assert!(!screen.shown("bottom-sheet"));
 }
+
+#[gpui::test]
+fn moving_a_habit_passes_the_one_a_day_shows_beside_it(cx: &mut TestAppContext) {
+    let mut screen = screen(PHONE, InputMode::Touch, cx);
+    let (first, hidden, last) = (screen.habits[0], screen.habits[1], screen.habits[2]);
+    let tomorrow = screen.today + Duration::days(1);
+    screen.store.set_habit_span(hidden, Some(tomorrow), None).unwrap();
+    let today = screen.today;
+    screen.update(|view, _, cx| {
+        view.reload(cx);
+        view.selected_date = Some(today);
+        assert_eq!(view.shown_beside(last, cx), [first, last]);
+        view.move_habit(last, -1, cx);
+        assert_eq!(view.shown_beside(last, cx), [last, first]);
+        view.move_habit(last, 1, cx);
+        assert_eq!(view.shown_beside(last, cx), [first, last]);
+    });
+}
+
+#[gpui::test]
+fn escape_in_a_changed_note_asks_a_finger_first(cx: &mut TestAppContext) {
+    let mut screen = screen(TABLET, InputMode::Touch, cx);
+    let (habit, today) = (screen.habits[0], screen.today);
+    screen.update(|view, window, cx| view.open_log_modal(habit, today, false, window, cx));
+    screen.tap("habit-log-note");
+    screen.cx.simulate_input("Two chapters");
+    screen.cx.simulate_keystrokes("escape");
+    assert!(screen.update(|view, _, _| matches!(view.confirm, Some(ConfirmAction::DiscardChanges))));
+    assert!(screen.shown("habit-log-note"));
+}
+
+#[gpui::test]
+fn a_tablet_has_room_for_a_finger_in_its_pickers(cx: &mut TestAppContext) {
+    let mut screen = screen(TABLET, InputMode::Touch, cx);
+    let week: Vec<String> = (0..7).map(|days_ago| screen.checkin(0, days_ago)).collect();
+    screen.tap("habit-add");
+    screen.tap("habit-edit-freq");
+    let weekdays: Vec<String> = (0..7).map(|day| format!("freq-wd-{day}")).collect();
+    for size in [TABLET, (768., 1024.), (700., 1000.)] {
+        screen.resize(size);
+        for id in week.iter().chain(&weekdays) {
+            let Some(bounds) = screen.bounds(id) else { continue };
+            let size = bounds.size;
+            assert!(size.width >= TOUCH_TARGET && size.height >= TOUCH_TARGET, "{id} is {size:?}");
+        }
+    }
+    assert!(screen.shown("freq-wd-6"));
+}
