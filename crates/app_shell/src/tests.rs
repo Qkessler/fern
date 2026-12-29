@@ -674,6 +674,23 @@ fn the_focus_tab_swipes_back_to_the_timer(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_swipe_leads_from_a_habit_to_the_habits(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let habit = store.add_habit("Read").unwrap().id;
+    let row: &'static str = format!("habit-row-{habit}").leak();
+    let (_, cx) = phone_shell(store, cx);
+    tap("bottom-tab-section-habits", cx);
+    tap(row, cx);
+    assert!(cx.debug_bounds("habit-back").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("habit-back").is_none());
+    tap(row, cx);
+    tap("bottom-tab-section-habits", cx);
+    assert!(cx.debug_bounds("habit-back").is_none());
+    assert!(cx.debug_bounds(row).is_some());
+}
+
+#[gpui::test]
 fn a_phone_switches_sections_with_tabs_and_finds_the_rest_under_more(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let (app, cx) = phone_shell(store, cx);
