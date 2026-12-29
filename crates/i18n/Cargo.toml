@@ -14,6 +14,10 @@ path = "src/i18n.rs"
 gpui.workspace = true
 sys-locale.workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Reads the browser's languages; without it the locale is always English.
+sys-locale = { workspace = true, features = ["js"] }
+
 [dev-dependencies]
 chrono.workspace = true
 fern_core.workspace = true
