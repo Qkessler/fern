@@ -763,5 +763,5 @@ fn the_search_and_its_backdrop_cover_a_phone(cx: &mut gpui::TestAppContext) {
     click("more-search", cx);
     assert_eq!(cx.debug_bounds("search-modal-backdrop").unwrap().size, PHONE);
     let card = cx.debug_bounds("search-modal-card").unwrap();
-    assert_eq!((card.left(), card.right()), (px(8.), px(382.)));
+    assert_eq!((card.left(), card.right()), (px(0.), px(390.)));
 }

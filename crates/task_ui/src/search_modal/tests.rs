@@ -426,7 +426,7 @@ fn unified_menu_and_create_task_buttons_stay_bounded_and_dispatch_actions(
 
     // Long query CreateTask button truncates label inside modal bounds while emitting full query.
     let long_query = "Very long unmatched query ".repeat(4).trim().to_owned();
-    let (short_label, truncated) = SearchModal::create_task_button_label("Add task", &long_query);
+    let (short_label, truncated) = SearchModal::create_task_button_label("Add task", &long_query, 28);
     assert!(truncated);
     assert!(short_label.ends_with("…\""));
     cx.update(|_, cx| {
@@ -488,4 +488,58 @@ fn project_tabs_empty_search_shows_shortcuts_without_overriding_typed_results(cx
     }));
     cx.run_until_parked();
     assert_eq!(*opened.borrow(), [recent, task.id]);
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn a_phone_filters_from_sheets_and_opens_a_tapped_result(cx: &mut gpui::TestAppContext) {
+    fn tap(id: &str, cx: &mut gpui::VisualTestContext) {
+        let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
+        let position = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't on screen")).center();
+        cx.simulate_click(position, gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        theme::init(cx);
+        ui::InputMode::Touch.set(cx);
+    });
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let long_title = "Write down everything the boat needs before the long weekend on the lake";
+    let urgent = store.add_task(long_title).unwrap().id;
+    store.set_priority(urgent, Priority::High).unwrap();
+    let other = store.add_task("Paint the boat").unwrap().id;
+    let opened = Rc::new(std::cell::Cell::new(None));
+    let opened_slot = opened.clone();
+    let (modal, cx) = cx.add_window_view(|_, cx| {
+        let entity = cx.entity();
+        cx.subscribe(&entity, move |_, _, event: &SearchEvent, _| {
+            if let SearchEvent::OpenTask(id) = event {
+                opened_slot.set(Some(*id));
+            }
+        })
+        .detach();
+        SearchModal::new(store, cx)
+    });
+    cx.simulate_resize(gpui::size(px(590.), px(844.)));
+    modal.update(cx, |modal, cx| modal.set_query("boat", cx));
+    cx.run_until_parked();
+    let card = cx.debug_bounds("search-modal-card").unwrap();
+    assert_eq!(card.size, gpui::size(px(590.), px(844.)));
+
+    tap("search-filter-tasks", cx);
+    tap("search-dropdown-priority", cx);
+    modal.read_with(cx, |modal, _| assert_eq!(modal.menu, Some(Menu::Priority)));
+    assert!(cx.debug_bounds("bottom-sheet").is_some());
+    modal.update(cx, |modal, cx| assert!(modal.dismiss_menu(cx) && !modal.dismiss_menu(cx)));
+    cx.run_until_parked();
+    tap("search-dropdown-priority", cx);
+    tap("search-choice-1", cx);
+    tap("search-menu-ok", cx);
+    let other_row: &'static str = Box::leak(format!("search-task-{other}").into_boxed_str());
+    assert!(cx.debug_bounds(other_row).is_none());
+    let row: &'static str = Box::leak(format!("search-task-{urgent}").into_boxed_str());
+    let bounds = cx.debug_bounds(row).unwrap();
+    assert!(bounds.size.height > ui::adaptive::TOUCH_TARGET && bounds.right() <= px(590.));
+    tap(row, cx);
+    assert_eq!(opened.get(), Some(urgent));
 }

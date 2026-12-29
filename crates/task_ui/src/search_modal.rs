@@ -13,7 +13,7 @@ use gpui::{
     ListState, StyledText, list,
 };
 use ui::prelude::*;
-use ui::{Placement, PopoverAttachment, VerticalScrollbar, popover};
+use ui::{BottomSheet, InputMode, Placement, PopoverAttachment, VerticalScrollbar, WidthClass, popover};
 
 use crate::i18n;
 use crate::lists_panel;
@@ -98,6 +98,8 @@ impl SearchRow {
 pub struct SearchModal {
     store: Rc<Store>,
     input: Entity<TextInput>,
+    /// Has the focus while a finger picks from a dropdown, so that no field asks for the keyboard.
+    panel_focus: FocusHandle,
     filter: Filter,
     tasks: Vec<Task>,
     habits: Vec<Habit>,
@@ -174,6 +176,7 @@ impl SearchModal {
         let mut modal = Self {
             store,
             input,
+            panel_focus: cx.focus_handle(),
             filter: Filter::All,
             tasks: Vec::new(),
             habits: Vec::new(),
@@ -476,6 +479,20 @@ impl SearchModal {
         self.refresh(cx);
     }
 
+    /// Closes the open dropdown. False when there is none, and the search itself may close.
+    pub fn dismiss_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let dismissed = self.menu.take().is_some();
+        if dismissed {
+            self.custom_open = false;
+            cx.notify();
+        }
+        dismissed
+    }
+
+    pub fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.panel_focus.contains_focused(window, cx)
+    }
+
     fn open_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
         self.draft = self.task_filter.clone();
@@ -530,14 +547,16 @@ impl SearchModal {
 
     /// The Task filter's dropdown under its chip: choices with ticks, and Cancel and OK for the
     /// ones that take several (the original's Lists, Tag and Priority); Date applies on a click.
-    fn render_menu(&self, menu: Menu, cx: &mut Context<Self>) -> AnyElement {
+    fn render_menu(&self, menu: Menu, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
+        let touch = InputMode::of(cx).is_touch();
+        let label_size = if touch { LabelSize::Default } else { LabelSize::Small };
         let theme = cx.theme().clone();
         let row = |id: SharedString, icon: Option<Icon>, label: SharedString, on: bool| {
             ListItem::new(id)
                 .height(px(30.))
                 .when_some(icon, |item, icon| item.start_slot(icon.size(IconSize::Small).color(if on { Color::Accent } else { Color::Muted })))
-                .child(Label::new(label).size(LabelSize::Small).color(if on { Color::Accent } else { Color::Default }))
+                .child(Label::new(label).size(label_size).color(if on { Color::Accent } else { Color::Default }))
                 .when(on, |item| item.end_slot(Icon::new(IconName::Check).size(IconSize::Small).color(Color::Accent)))
         };
         // A multi-choice: "All" alone, or any of the others.
@@ -667,14 +686,18 @@ impl SearchModal {
                 };
                 items.push(
                     row("search-date-custom".into(), None, custom_label.into(), custom)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.custom_open = true;
+                            if InputMode::of(cx).is_touch() {
+                                window.focus(&this.custom_from.focus_handle(cx), cx);
+                                desktop_common::touch_keyboard::request(window, cx);
+                            }
                             cx.notify();
                         }))
                         .into_any_element(),
                 );
                 if self.custom_open {
-                    let field = |input: Entity<TextInput>| h_flex().h(px(28.)).px_2().rounded(px(6.)).bg(theme.colors().element_hover).child(input);
+                    let field = |input: Entity<TextInput>| h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(theme.colors().element_hover).child(input);
                     items.push(
                         v_flex()
                             .px_2()
@@ -699,9 +722,12 @@ impl SearchModal {
             .child(
                 v_scroll(
                     ("search-menu-items-scroll", menu as usize),
-                    v_flex().id(("search-menu-items", menu as usize)).children(items),
+                    v_flex().id(("search-menu-items", menu as usize)).children(items.into_iter().enumerate().map(|(index, item)| {
+                        div().test_id(move || format!("search-choice-{index}")).child(item)
+                    })),
                 )
-                .max_h(px(260.))
+                // The buttons under the choices stay in the sheet too.
+                .max_h(if ui::adaptive::uses_sheets(window, cx) { BottomSheet::content_height(window) - px(64.) } else { px(260.) })
                 .compact(),
             )
             .when(buttons, |el| {
@@ -713,9 +739,7 @@ impl SearchModal {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .when(cfg!(test), |el| {
-                                    el.debug_selector(|| "search-menu-cancel".to_owned())
-                                })
+                                .test_id(|| "search-menu-cancel".to_owned())
                                 .child(
                                     Button::new("search-menu-cancel", strings.cancel)
                                         .variant(ButtonVariant::Secondary)
@@ -732,9 +756,7 @@ impl SearchModal {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .when(cfg!(test), |el| {
-                                    el.debug_selector(|| "search-menu-ok".to_owned())
-                                })
+                                .test_id(|| "search-menu-ok".to_owned())
                                 .child(
                                     Button::new("search-menu-ok", strings.ok)
                                         .variant(ButtonVariant::Primary)
@@ -933,11 +955,15 @@ impl SearchModal {
         query: &str,
         today: chrono::NaiveDate,
         list_names: &std::collections::HashMap<Id, &str>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
-        let selected_index = self.selected;
+        let touch = InputMode::of(cx).is_touch();
+        // The first result is only marked for the Enter key.
+        let selected_index = if touch && self.selected == 0 { usize::MAX } else { self.selected };
+        let (text_size, line_height) = if touch { (px(15.), px(20.)) } else { (px(13.), px(17.)) };
 
         match row {
             SearchRow::Heading(group) => {
@@ -979,21 +1005,7 @@ impl SearchModal {
                     .map(str::trim)
                     .filter(|loc| !loc.is_empty() && !task_rows::match_ranges(loc, query).is_empty())
                     .map(str::to_owned);
-                v_flex()
-                    .id(SharedString::from(format!("search-task-{id}")))
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(is_selected, |el| el.bg(theme.colors().ghost_element_selected))
-                    .hover(|s| s.bg(theme.colors().ghost_element_hover))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .h(px(24.))
-                            .gap_2()
-                            .child(if task.kind == Kind::Note {
+                let marker = if task.kind == Kind::Note {
                                 Icon::new(IconName::FileText).size(IconSize::Small).color(Color::Muted).into_any_element()
                             } else {
                                 let done = task.is_completed();
@@ -1001,7 +1013,7 @@ impl SearchModal {
                                 let read_only = self.is_task_read_only(task);
                                 let task_snapshot = task.clone();
                                 Checkbox::new(SharedString::from(format!("search-checkbox-{id}")))
-                                    .size(px(14.))
+                                    .size(if touch { px(18.) } else { px(14.) })
                                     .toggle_state(done)
                                     .in_progress(task.is_in_progress())
                                     .dismissed(wont_do)
@@ -1013,18 +1025,17 @@ impl SearchModal {
                                         }))
                                     })
                                     .into_any_element()
-                            })
-                            .child(
+                            };
+                let title = 
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .line_height(px(17.))
+                                    .text_size(text_size)
+                                    .line_height(line_height)
                                     .when(task.is_completed(), |el| el.text_color(theme.colors().text_muted).line_through())
-                                    .child(self.highlighted(&task.title, query, cx)),
-                            )
-                            .when_some(due, |el, (label, overdue)| {
+                                    .child(self.highlighted(&task.title, query, cx));
+                let details = |row: ui::HorizontalStack| {
+                    row.when_some(due, |el, (label, overdue)| {
                                 el.child(
                                     Label::new(label)
                                         .size(LabelSize::XSmall)
@@ -1064,12 +1075,33 @@ impl SearchModal {
                                         .child(Label::new(label).size(LabelSize::XSmall).color(color)),
                                 )
                             })
-                            .child(Label::new(list_label).size(LabelSize::XSmall).color(Color::Muted)),
-                    )
+                            .child(div().min_w_0().child(Label::new(list_label).size(LabelSize::XSmall).color(Color::Muted).truncate()))
+                };
+                let indent = if touch { px(26.) } else { px(22.) };
+                v_flex()
+                    .id(SharedString::from(format!("search-task-{id}")))
+                    .test_id(move || format!("search-task-{id}"))
+                    .when(touch, |el| el.min_h(ui::adaptive::TOUCH_TARGET).justify_center().gap_0p5())
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .when(is_selected, |el| el.bg(theme.colors().ghost_element_selected))
+                    .hover(|s| s.bg(theme.colors().ghost_element_hover))
+                    .map(|el| {
+                        if compact {
+                            // The title gets the whole width, and what belongs to it a line of its own.
+                            el.child(h_flex().w_full().items_start().gap_2().child(marker).child(title.line_clamp(2)))
+                                .child(details(h_flex().w_full().min_w_0().pl(indent).gap_2()))
+                        } else {
+                            el.child(details(h_flex().w_full().h(px(24.)).gap_2().child(marker).child(title.truncate())))
+                        }
+                    })
                     .when_some(note, |el, note| {
                         el.child(
                             div()
-                                .pl(px(22.))
+                                .pl(indent)
                                 .truncate()
                                 .text_size(px(12.))
                                 .line_height(px(15.))
@@ -1080,7 +1112,7 @@ impl SearchModal {
                     .when_some(location_match, |el, loc| {
                         el.child(
                             h_flex()
-                                .pl(px(22.))
+                                .pl(indent)
                                 .gap_1()
                                 .child(Icon::new(IconName::MapPin).size(IconSize::XSmall).color(Color::Muted))
                                 .child(
@@ -1102,6 +1134,8 @@ impl SearchModal {
                 .id("search-view-more")
                 .px_2()
                 .py_1()
+                .test_id(|| "search-view-more".to_owned())
+                .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).flex().items_center())
                 .rounded(px(4.))
                 .hover(|s| s.bg(theme.colors().element_hover))
                 .cursor_pointer()
@@ -1121,7 +1155,7 @@ impl SearchModal {
                     .height(px(30.))
                     .toggle_state(is_selected)
                     .start_slot(desktop_common::habit_helpers::avatar(habit, px(18.), cx))
-                    .child(div().text_size(px(13.)).line_height(px(17.)).child(self.highlighted(&habit.name, query, cx)))
+                    .child(div().text_size(text_size).line_height(line_height).child(self.highlighted(&habit.name, query, cx)))
                     .when(habit.archived, |item| {
                         item.end_slot(Label::new(strings.habit_archived).size(LabelSize::XSmall).color(Color::Muted))
                     })
@@ -1138,7 +1172,7 @@ impl SearchModal {
                     .height(px(30.))
                     .toggle_state(is_selected)
                     .start_slot(Icon::new(IconName::Tag).color(lists_panel::color(t.color.as_deref(), cx)))
-                    .child(div().text_size(px(13.)).line_height(px(17.)).child(self.highlighted(&t.name, query, cx)))
+                    .child(div().text_size(text_size).line_height(line_height).child(self.highlighted(&t.name, query, cx)))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchEvent::OpenView(view.clone()))))
                     .into_any_element()
             }
@@ -1159,7 +1193,7 @@ impl SearchModal {
                     .height(px(30.))
                     .toggle_state(is_selected)
                     .start_slot(start)
-                    .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(17.)).child(self.highlighted(&l.name, query, cx)))
+                    .child(div().min_w_0().truncate().text_size(text_size).line_height(line_height).child(self.highlighted(&l.name, query, cx)))
                     .when(l.archived, |item| {
                         item.end_slot(Label::new(strings.habit_archived).size(LabelSize::XSmall).color(Color::Muted))
                     })
@@ -1180,7 +1214,7 @@ impl SearchModal {
                 .height(px(30.))
                 .toggle_state(is_selected)
                 .start_slot(Icon::new(IconName::Code).color(Color::Accent))
-                .child(div().text_size(px(13.)).line_height(px(17.)).child(self.highlighted(&cmd.title, query, cx)))
+                .child(div().text_size(text_size).line_height(line_height).child(self.highlighted(&cmd.title, query, cx)))
                 .end_slot(Label::new(cmd.plugin_name.clone()).size(LabelSize::XSmall).color(Color::Muted))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(SearchEvent::RunPluginCommand {
@@ -1208,7 +1242,7 @@ impl SearchModal {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(div().text_size(px(13.)).line_height(px(17.)).child(self.highlighted(&hit.title, query, cx)))
+                        .child(div().text_size(text_size).line_height(line_height).child(self.highlighted(&hit.title, query, cx)))
                         .when_some(hit.subtitle.clone(), |el, sub| {
                             el.child(Label::new(sub).size(LabelSize::XSmall).color(Color::Muted).truncate())
                         }),
@@ -1260,12 +1294,11 @@ impl SearchModal {
         div().px_2().pt_2().pb_1().child(Label::new(label).size(LabelSize::Small).weight(FontWeight::SEMIBOLD))
     }
 
-    fn create_task_button_label(add_task: &str, query: &str) -> (String, bool) {
+    fn create_task_button_label(add_task: &str, query: &str, max_query_chars: usize) -> (String, bool) {
         // `ui::Button` renders a non-truncating `Label` with `whitespace_nowrap`, so keep the
-        // displayed query bounded inside the 560px modal while emitting the full query on click.
-        const MAX_QUERY_CHARS: usize = 28;
+        // displayed query bounded inside the modal while emitting the full query on click.
         let mut chars = query.chars();
-        let prefix: String = chars.by_ref().take(MAX_QUERY_CHARS).collect();
+        let prefix: String = chars.by_ref().take(max_query_chars).collect();
         if chars.next().is_some() {
             (format!("{add_task}: \"{prefix}…\""), true)
         } else {
@@ -1280,23 +1313,31 @@ impl Render for SearchModal {
         let theme = cx.theme().clone();
         let query = self.query(cx);
         let has_query = !query.is_empty();
+        let compact = WidthClass::of(window) == WidthClass::Compact;
+        let touch = InputMode::of(cx).is_touch();
+        let (pill_height, pill_text) = if touch { (px(34.), LabelSize::Default) } else { (px(24.), LabelSize::Small) };
 
         // The original's chips: bordered pills; the chosen one tinted with an × that clears it.
         let chip = |filter: Filter, label: &'static str, cx: &mut Context<Self>| {
             let selected = self.filter == filter;
-            h_flex()
-                .id(label)
-                .h(px(24.))
-                .px_2()
+            let pill = h_flex()
+                .h(pill_height)
+                .px(if touch { px(10.) } else { px(8.) })
                 .gap_1()
                 .rounded(px(6.))
-                .cursor_pointer()
                 .border_1()
                 .when(selected, |el| el.bg(theme.colors().accent.opacity(0.15)).border_color(theme.colors().accent.opacity(0.3)))
                 .when(!selected, |el| el.border_color(theme.colors().border))
                 .when(selected && filter == Filter::Tasks, |el| el.child(Icon::new(IconName::SquareCheck).size(IconSize::XSmall).color(Color::Accent)))
-                .child(Label::new(label).size(LabelSize::Small).color(if selected { Color::Accent } else { Color::Default }))
-                .when(selected, |el| el.child(Icon::new(IconName::X).size(IconSize::XSmall).color(Color::Accent)))
+                .child(Label::new(label).size(pill_text).color(if selected { Color::Accent } else { Color::Default }))
+                .when(selected, |el| el.child(Icon::new(IconName::X).size(IconSize::XSmall).color(Color::Accent)));
+            h_flex()
+                .id(label)
+                .test_id(move || format!("search-filter-{filter:?}").to_lowercase())
+                .flex_none()
+                .h(touch_size(px(24.), cx))
+                .cursor_pointer()
+                .child(pill)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if this.filter == filter { Filter::All } else { filter };
                     this.set_filter(next, cx)
@@ -1307,21 +1348,32 @@ impl Render for SearchModal {
             let open = self.menu == Some(menu);
             div()
                 .relative()
+                .flex_none()
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("search-dropdown-{menu:?}")))
-                        .h(px(24.))
-                        .px_2()
+                        .test_id(move || format!("search-dropdown-{menu:?}").to_lowercase())
+                        .h(touch_size(px(24.), cx))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if InputMode::of(cx).is_touch() {
+                                // Makes room for the choices, which would share the screen with the keyboard.
+                                window.focus(&this.panel_focus, cx);
+                                desktop_common::touch_keyboard::dismiss(window, cx);
+                            }
+                            this.open_menu(menu, cx)
+                        }))
+                        .child(h_flex()
+                        .h(pill_height)
+                        .px(if touch { px(10.) } else { px(8.) })
                         .gap_1()
                         .rounded(px(6.))
-                        .cursor_pointer()
                         .border_1()
                         .border_color(if open || active { theme.colors().accent.opacity(0.5) } else { theme.colors().border })
-                        .child(Label::new(label).size(LabelSize::Small).color(if active { Color::Accent } else { Color::Default }))
-                        .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(Color::Muted))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_menu(menu, cx))),
+                        .child(Label::new(label).size(pill_text).color(if active { Color::Accent } else { Color::Default }))
+                        .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(Color::Muted))),
                 )
-                .when(open, |el| el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_menu(menu, cx))))
+                .when(open && !compact, |el| el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_menu(menu, window, cx))))
         };
         let task_dropdowns: Vec<AnyElement> = if self.filter == Filter::Tasks {
             let f = &self.task_filter;
@@ -1340,6 +1392,7 @@ impl Render for SearchModal {
         let entrance = ui::motion::ease(ui::motion::enter("search-open", ui::motion::FAST, window, cx));
         let height = (self.results_rows.len() as f32 * 38.).clamp(180., 362.);
         let height = ui::motion::value("results-height", height, ui::motion::NORMAL, window, cx);
+        let height = if compact { 0. } else { height };
         let results_body: AnyElement = if !has_query && self.results_rows.is_empty() {
             let hint = match self.filter {
                 Filter::All => strings.search_hint,
@@ -1368,7 +1421,7 @@ impl Render for SearchModal {
         } else if nothing {
             let create_query = query;
             let (create_label, truncated) =
-                Self::create_task_button_label(strings.add_task, &create_query);
+                Self::create_task_button_label(strings.add_task, &create_query, if compact { 14 } else { 28 });
             let full_tooltip = truncated
                 .then(|| format!("{}: \"{}\"", strings.add_task, create_query));
             v_flex()
@@ -1384,9 +1437,7 @@ impl Render for SearchModal {
                         .max_w_full()
                         .rounded(px(6.))
                         .bg(theme.colors().accent.opacity(0.14))
-                        .when(cfg!(test), |el| {
-                            el.debug_selector(|| "search-create-task".to_owned())
-                        })
+                        .test_id(|| "search-create-task".to_owned())
                         .child(
                             Button::new("search-create-task", create_label)
                                 .variant(ButtonVariant::Ghost)
@@ -1422,7 +1473,7 @@ impl Render for SearchModal {
                                 .iter()
                                 .map(|l| (l.id, l.name.as_str()))
                                 .collect();
-                            this.render_result_row(row, &list_query, list_today, &list_names, cx)
+                            this.render_result_row(row, &list_query, list_today, &list_names, compact, cx)
                         }),
                     )
                     .size_full(),
@@ -1437,20 +1488,27 @@ impl Render for SearchModal {
         let panel = v_flex()
             .opacity(0.50 + 0.50 * entrance)
             .id("search-modal-card")
+            .track_focus(&self.panel_focus)
             .relative()
-            .child(ui::motion::panel_edge(0., -4.))
-            .debug_selector(|| "search-modal-card".to_owned())
+            .when(!compact, |el| el.child(ui::motion::panel_edge(0., -4.)))
+            .test_id(|| "search-modal-card".to_owned())
             .occlude()
-            .w(px(560.))
-            .max_w_full()
-            .max_h(px(520.).min(ui::adaptive::visible_bounds(window).size.height - px(16.)))
             .p_3()
             .gap_2()
-            .rounded(px(10.))
-            .bg(theme.colors().elevated_surface_background)
-            .border_1()
-            .border_color(theme.colors().border)
-            .shadow_lg()
+            .map(|el| {
+                if compact {
+                    el.size_full().bg(theme.colors().background)
+                } else {
+                    el.w(px(560.))
+                        .max_w_full()
+                        .max_h(px(520.).min(ui::adaptive::visible_bounds(window).size.height - px(16.)))
+                        .rounded(px(10.))
+                        .bg(theme.colors().elevated_surface_background)
+                        .border_1()
+                        .border_color(theme.colors().border)
+                        .shadow_lg()
+                }
+            })
             .text_color(theme.colors().text)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -1480,10 +1538,12 @@ impl Render for SearchModal {
                 h_flex()
                     .gap_2()
                     .px_1()
-                    .h(px(36.))
+                    .flex_none()
+                    .h(touch_size(px(36.), cx))
                     .child(Icon::new(IconName::Search).size(IconSize::Large))
                     .child(
-                        div().flex_1().text_size(px(15.))
+                        div().flex_1().min_w_0().text_size(if touch { px(16.) } else { px(15.) })
+                            .test_id(|| "search-input".to_owned())
                             .when(self.menu.is_none(), |el| el
                                 .capture_action(cx.listener(|this, _: &crate::text_input::Up, _, cx| {
                                     this.move_selection(-1, cx);
@@ -1498,39 +1558,50 @@ impl Render for SearchModal {
                     // As the original's: a round clear button once something is typed.
                     .when(has_query, |el| {
                         el.child(
-                            div()
+                            h_flex()
                                 .id("clear-search")
-                                .size(px(16.))
-                                .rounded_full()
-                                .flex()
-                                .items_center()
+                                .test_id(|| "search-clear".to_owned())
+                                .size(touch_size(px(16.), cx))
                                 .justify_center()
                                 .cursor_pointer()
-                                .bg(theme.colors().text_muted.opacity(0.5))
-                                .hover(|s| s.bg(theme.colors().text_muted.opacity(0.75)))
                                 .tooltip(Tooltip::text(strings.clear))
-                                .child(Icon::new(IconName::X).size(IconSize::Custom(px(10.))).color(Color::Custom(theme.colors().elevated_surface_background)))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.input.update(cx, |input, cx| input.set_text("", cx));
                                     this.refresh(cx);
                                     window.focus(&this.input.focus_handle(cx), cx);
-                                })),
+                                    if InputMode::of(cx).is_touch() {
+                                        desktop_common::touch_keyboard::request(window, cx);
+                                    }
+                                }))
+                                .child(
+                                    h_flex()
+                                        .size(if touch { px(20.) } else { px(16.) })
+                                        .rounded_full()
+                                        .justify_center()
+                                        .bg(theme.colors().text_muted.opacity(0.5))
+                                        .hover(|s| s.bg(theme.colors().text_muted.opacity(0.75)))
+                                        .child(Icon::new(IconName::X).size(IconSize::Custom(px(10.))).color(Color::Custom(theme.colors().elevated_surface_background))),
+                                ),
                         )
                     })
                     .child(
-                        IconButton::new("close-search", IconName::X)
+                        div().flex_none().test_id(|| "search-close".to_owned()).child(IconButton::new("close-search", IconName::X)
                             .icon_size(IconSize::Medium)
                             .tooltip(Tooltip::text(strings.close))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.emit_close(SearchEvent::Dismissed, cx);
-                            })),
+                            }))),
                     ),
             )
             // As the original's: the line under the field, then the chips.
             .child(Divider::horizontal())
             .child(
                 h_flex()
+                    .id("search-filters")
+                    .flex_none()
                     .gap_1p5()
+                    // Menus open from outside the row, which would cut them off while it scrolls.
+                    .when(compact, |el| el.mx(px(-12.)).px_3().overflow_x_scroll())
                     .when(self.filter == Filter::All || self.filter == Filter::Tasks, |el| el.child(chip(Filter::Tasks, strings.search_filter_task, cx)))
                     .children(task_dropdowns)
                     .when(self.filter == Filter::All || self.filter == Filter::Habits, |el| el.child(chip(Filter::Habits, strings.section_habits, cx)))
@@ -1539,6 +1610,9 @@ impl Render for SearchModal {
             )
             .when_some(self.load_error.as_deref(), |el, error| {
                 el.child(desktop_common::task_snapshot::retry_banner(error, Self::retry_read, cx))
+            })
+            .when_some(self.menu.filter(|_| compact), |el, menu| {
+                el.child(div().relative().child(PopoverAttachment::new(Placement::BelowLeft, self.render_menu(menu, window, cx))))
             })
             .child(results_body)
             .when(!ui::InputMode::of(cx).is_touch(), |el| {

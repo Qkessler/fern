@@ -677,7 +677,7 @@ impl AppShell {
         // that navigates elsewhere can then focus its own destination.
         if let Some(previous) = self.search_return_focus.take()
             && self.section == Section::Tasks
-            && search.focus_handle(cx).is_focused(window)
+            && search.read(cx).contains_focus(window, cx)
         {
             window.focus(&previous, cx);
         }
@@ -726,6 +726,9 @@ impl AppShell {
         })
         .detach();
         window.focus(&search.focus_handle(cx), cx);
+        if adaptive::uses_sheets(window, cx) {
+            desktop_common::touch_keyboard::request(window, cx);
+        }
         self.search = Some(search);
         cx.notify();
     }
@@ -916,6 +919,9 @@ impl AppShell {
         }
         if self.notices_open {
             self.set_notices_open(false, cx);
+            return true;
+        }
+        if self.search.clone().is_some_and(|search| search.update(cx, |search, cx| search.dismiss_menu(cx))) {
             return true;
         }
         if self.close_search(window, cx) {
@@ -1286,7 +1292,7 @@ impl Render for AppShell {
                         .inset_0()
                         .map(|el| {
                             if compact {
-                                el.pt(covered_top + px(8.)).px_2().pb(adaptive::covered_bottom(window) + px(8.))
+                                el.bg(theme.colors().background).pt(covered_top).pb(adaptive::covered_bottom(window))
                             } else {
                                 el.pt(px(120.)).px_4()
                             }
@@ -1294,7 +1300,7 @@ impl Render for AppShell {
                         .flex()
                         .items_start()
                         .justify_center()
-                        .bg(gpui::black().opacity(scrim_opacity))
+                        .when(!compact, |el| el.bg(gpui::black().opacity(scrim_opacity)))
                         .occlude()
                         .on_mouse_down(
                             gpui::MouseButton::Left,
@@ -1311,7 +1317,7 @@ impl Render for AppShell {
                             }),
                         )
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(ui::motion::scrim(scrim_opacity))
+                        .when(!compact, |el| el.child(ui::motion::scrim(scrim_opacity)))
                         .child(search),
                 )
             });
