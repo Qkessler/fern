@@ -18,6 +18,10 @@ pub enum Swipe {
     /// From the left edge to the right.
     Back,
     Down,
+    /// To what lies on the right, as to the next page. It moves the finger to the left.
+    ToNext,
+    /// To what lies on the left. It starts clear of the window's edge, which belongs to [`Self::Back`].
+    ToPrevious,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -27,17 +31,25 @@ enum Progress {
     Undecided,
     Moved(Pixels),
     Done,
+    /// A finger came down while the momentum of a finished swipe was still running.
+    /// Whether it may still begin another.
+    Caught(bool),
 }
 
 impl Swipe {
     fn starts_at(self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> bool {
-        self == Self::Down || position.x < bounds.left() + EDGE
+        match self {
+            Self::Back => position.x < bounds.left() + EDGE,
+            Self::ToPrevious => position.x >= EDGE,
+            Self::Down | Self::ToNext => true,
+        }
     }
 
     /// How far a movement goes this way. GPUI keeps a finger's movement to one axis.
     fn along(self, delta: Point<Pixels>) -> Pixels {
         match self {
-            Self::Back => delta.x,
+            Self::Back | Self::ToPrevious => delta.x,
+            Self::ToNext => -delta.x,
             Self::Down => delta.y,
         }
     }
@@ -64,10 +76,27 @@ pub fn on_swipe<Handler: Fn(&mut Window, &mut App) + 'static>(
                 let delta = event.delta.pixel_delta(window.line_height());
                 if event.touch_phase == TouchPhase::Started {
                     let starts = swipe.starts_at(event.position, bounds) && hitbox.is_hovered(window);
-                    progress.set(if starts { Progress::Undecided } else { Progress::None });
+                    let caught = matches!(progress.get(), Progress::Done) && delta == Point::default();
+                    progress.set(match (starts, caught) {
+                        (_, true) => Progress::Caught(starts),
+                        (true, false) => Progress::Undecided,
+                        (false, false) => Progress::None,
+                    });
+                }
+                if let Progress::Caught(starts) = progress.get() {
+                    if delta != Point::default() {
+                        progress.set(if starts { Progress::Undecided } else { Progress::None });
+                    } else if event.touch_phase == TouchPhase::Ended {
+                        // GPUI spends this tap on stopping a scroll that nobody sees.
+                        progress.set(Progress::None);
+                        let position = event.position;
+                        window.defer(cx, move |window, cx| {
+                            crate::adaptive::press(gpui::MouseButton::Left, position, window, cx);
+                        });
+                    }
                 }
                 let before = match progress.get() {
-                    Progress::None => return,
+                    Progress::None | Progress::Caught(_) => return,
                     // A finger that stops a fling starts without having moved.
                     Progress::Undecided if delta == Point::default() => return,
                     Progress::Undecided if swipe.along(delta) <= px(0.) => {
@@ -110,8 +139,8 @@ pub fn tap_outside(window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Context, InteractiveElement, ParentElement, PlatformInput, Render, TestAppContext, TouchEvent, TouchId,
-        VisualTestContext, div, size,
+        Context, InteractiveElement, ParentElement, PlatformInput, Render, StatefulInteractiveElement, TestAppContext,
+        TouchEvent, TouchId, VisualTestContext, div, size,
     };
 
     use super::*;
@@ -120,15 +149,22 @@ mod tests {
         swipe: Swipe,
         swipes: Rc<Cell<usize>>,
         scrolls: Rc<Cell<usize>>,
+        taps: Rc<Cell<usize>>,
     }
 
     impl Render for Page {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let (swipes, scrolls) = (self.swipes.clone(), self.scrolls.clone());
+            let (swipes, scrolls, taps) = (self.swipes.clone(), self.scrolls.clone(), self.taps.clone());
             div()
                 .relative()
                 .size_full()
-                .child(div().size_full().on_scroll_wheel(move |_, _, _| scrolls.set(scrolls.get() + 1)))
+                .child(
+                    div()
+                        .id("page")
+                        .size_full()
+                        .on_click(move |_, _, _| taps.set(taps.get() + 1))
+                        .on_scroll_wheel(move |_, _, _| scrolls.set(scrolls.get() + 1)),
+                )
                 .child(on_swipe("swipe".into(), self.swipe, window, cx, move |_, _| swipes.set(swipes.get() + 1)))
         }
     }
@@ -152,7 +188,7 @@ mod tests {
     /// How often a swipe counted, and whether it also scrolled.
     fn after(kind: Swipe, from: (f32, f32), to: (f32, f32), cx: &mut TestAppContext) -> (usize, bool) {
         let (swipes, scrolls) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let page = Page { swipe: kind, swipes: swipes.clone(), scrolls: scrolls.clone() };
+        let page = Page { swipe: kind, swipes: swipes.clone(), scrolls: scrolls.clone(), taps: Rc::default() };
         cx.update(|cx| InputMode::Touch.set(cx));
         let (_, cx) = cx.add_window_view(|_, _| page);
         cx.simulate_resize(size(px(390.), px(844.)));
@@ -180,5 +216,29 @@ mod tests {
     #[gpui::test]
     fn a_pull_down_counts_anywhere(cx: &mut TestAppContext) {
         assert_eq!(after(Swipe::Down, (200., 400.), (205., 520.), cx), (1, false));
+    }
+
+    #[gpui::test]
+    fn pages_turn_both_ways_and_leave_the_edge_and_scrolling_alone(cx: &mut TestAppContext) {
+        assert_eq!(after(Swipe::ToNext, (300., 400.), (120., 410.), cx), (1, false));
+        assert_eq!(after(Swipe::ToNext, (120., 400.), (300., 410.), cx), (0, true));
+        assert_eq!(after(Swipe::ToPrevious, (120., 400.), (300., 410.), cx), (1, false));
+        assert_eq!(after(Swipe::ToPrevious, (6., 400.), (200., 410.), cx), (0, true));
+        assert_eq!(after(Swipe::ToPrevious, (120., 600.), (125., 400.), cx), (0, true));
+    }
+
+    #[gpui::test]
+    fn a_tap_right_after_a_swipe_still_taps(cx: &mut TestAppContext) {
+        let taps = Rc::new(Cell::new(0));
+        let page = Page { swipe: Swipe::ToNext, swipes: Rc::default(), scrolls: Rc::default(), taps: taps.clone() };
+        cx.update(|cx| InputMode::Touch.set(cx));
+        let (_, cx) = cx.add_window_view(|_, _| page);
+        cx.simulate_resize(size(px(390.), px(844.)));
+        swipe((300., 400.), (120., 400.), cx);
+        assert_eq!(taps.get(), 0);
+        for expected in 1..=2 {
+            swipe((200., 500.), (200., 500.), cx);
+            assert_eq!(taps.get(), expected);
+        }
     }
 }
