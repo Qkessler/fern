@@ -25,6 +25,12 @@ impl FocusView {
         true
     }
 
+    pub(super) fn reached_stopwatch_limit(&self, now: i64) -> bool {
+        self.running.as_ref().is_some_and(|running| {
+            running.on_break.is_none() && running.timer.is_stopwatch() && running.timer.elapsed(now) >= STOPWATCH_LIMIT_MS
+        })
+    }
+
     pub(super) fn interval(&self) -> usize {
         self.minutes(LONG_BREAK_EVERY_SETTING) as usize
     }
@@ -80,8 +86,9 @@ impl FocusView {
     }
 
     pub fn request_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let limited = self.stop_at_stopwatch_limit(now_ms(), cx);
-        let Some(running) = self.running.as_mut() else { return };
+        if self.catch_up(cx) { return; }
+        self.stop_at_stopwatch_limit(now_ms(), cx);
+        let Some(running) = self.running.as_ref() else { return };
         if self.finish_prompt {
             if let Some(handle) = self.review_window {
                 handle.update(cx, |_, window, _| window.activate_window()).ok();
@@ -89,15 +96,24 @@ impl FocusView {
             return;
         }
         if running.on_break.is_some() { self.finish(cx); return; }
-        let now = now_ms();
-        let elapsed = running.timer.elapsed(now);
+        let elapsed = running.timer.elapsed(now_ms());
         if elapsed < STOP_CONFIRMATION_MS
             || (running.timer.is_stopwatch() && (MIN_FOCUS_MS..=STOPWATCH_DIRECT_SAVE_MS).contains(&elapsed)) {
             self.finish(cx);
             return;
         }
         let paused = running.timer.is_paused();
+        self.ask_finish(paused, window, cx);
+    }
+
+    /// Pauses the session and asks how to end it. `paused` tells whether it was before.
+    pub(super) fn ask_finish(&mut self, paused: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let limited = self.stop_at_stopwatch_limit(now, cx);
+        let Some(running) = self.running.as_mut() else { return };
+        let elapsed = running.timer.elapsed(now);
         running.timer.pause(now);
+        if let Some(page) = self.page.as_mut() { page.asked = Some(paused); }
         if running.timer.is_stopwatch() && elapsed > STOPWATCH_DIRECT_SAVE_MS {
             let title = running.task.as_ref().map(|t| t.title.clone()).unwrap_or_else(|| i18n::t(cx).focus.to_owned());
             self.open_stopwatch_review(title, focus_review::Stopped { elapsed, paused, limited }, window, cx);
@@ -125,15 +141,21 @@ impl FocusView {
 
     pub(super) fn answer_finish(&mut self, question: FinishQuestion, answer: FinishAnswer, cx: &mut Context<Self>) {
         self.finish_prompt = false;
+        self.forget_question();
         match answer {
-            FinishAnswer::End => self.finish(cx),
+            FinishAnswer::End => {
+                self.finish(cx);
+                self.start_next_pick(cx);
+            }
             FinishAnswer::Discard => {
                 self.running = None;
                 self.continuation = None;
                 self.cycle.reset();
                 if question.limited { self.message = None; }
+                self.start_next_pick(cx);
             }
             FinishAnswer::Continue => {
+                if let Some(page) = self.page.as_mut() { page.next = None; }
                 if !question.paused && let Some(running) = self.running.as_mut() { running.timer.resume(now_ms()); }
             }
         }

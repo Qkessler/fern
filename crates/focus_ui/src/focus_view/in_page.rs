@@ -22,7 +22,14 @@ pub(super) struct Page {
     /// What ending the session asks, and the review of a long stopwatch, while they show.
     pub(super) question: Option<FinishQuestion>,
     pub(super) review: Option<Entity<FocusReview>>,
+    /// Set while either shows: whether the timer was paused before. A page that was discarded
+    /// meanwhile asks again.
+    pub(super) asked: Option<bool>,
+    /// What was picked while another session ran. It starts once that one is ended.
+    pub(super) next: Option<Start>,
 }
+
+pub(super) type Start = Box<dyn FnOnce(&mut FocusView, &mut Context<FocusView>)>;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct KeptTimer {
@@ -32,19 +39,24 @@ struct KeptTimer {
     continuation: Option<(Option<FocusTarget>, i64)>,
     completed_in_chain: usize,
     cycle: FocusCycle,
+    #[serde(default)]
+    asked: Option<bool>,
 }
 
 impl FocusView {
     /// For a view in a browser's page. Takes up the timer that ran when the page was last open.
     pub fn run_in_page(&mut self, cx: &mut Context<Self>) {
         let kept = self.read_kept_timer();
-        self.page = Some(Page { kept: kept.clone(), ..Default::default() });
+        self.page = Some(Page { asked: kept.as_ref().and_then(|kept| kept.asked), kept: kept.clone(), ..Default::default() });
         if let Some(kept) = kept {
             self.start_timer(kept.task, kept.on_break, kept.timer, cx);
             self.continuation = kept.continuation;
             self.completed_in_chain = kept.completed_in_chain;
             self.cycle = kept.cycle;
             self.tick(cx);
+            if self.reached_stopwatch_limit(now_ms()) {
+                self.message = Some(i18n::t(cx).focus_limit_notice.to_owned());
+            }
             self.keep_timer();
         }
         cx.observe_self(|this, _| this.keep_timer()).detach();
@@ -55,8 +67,52 @@ impl FocusView {
         self.page.is_some()
     }
 
+    /// Records what ended while the page was suspended, before a tap that is quicker than the next
+    /// tick acts on it. True when something had ended.
+    pub(super) fn catch_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let ended = self.in_page() && self.due_completion(now_ms()).is_some();
+        if ended {
+            self.tick(cx);
+        }
+        ended
+    }
+
+    /// Asks again what a discarded page was asking.
+    pub(super) fn resume_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(paused) = self.page.as_ref().and_then(|page| page.asked).filter(|_| !self.finish_prompt) else { return };
+        let view = cx.entity();
+        window.defer(cx, move |window, cx| {
+            view.update(cx, |this, cx| {
+                if !this.finish_prompt {
+                    this.ask_finish(paused, window, cx);
+                }
+            });
+        });
+    }
+
+    pub(super) fn start_next_pick(&mut self, cx: &mut Context<Self>) {
+        if let Some(start) = self.page.as_mut().and_then(|page| page.next.take()) {
+            start(self, cx);
+        }
+    }
+
+    pub(super) fn forget_question(&mut self) {
+        if let Some(page) = self.page.as_mut() {
+            page.asked = None;
+            page.question = None;
+        }
+    }
+
     fn read_kept_timer(&self) -> Option<KeptTimer> {
-        let saved = self.store.setting(RUNNING_SETTING).ok().flatten().filter(|saved| !saved.is_empty())?;
+        let saved = self
+            .store
+            .setting(RUNNING_SETTING)
+            .inspect_err(|err| {
+                desktop_common::logging::log_error("focus_ui", format!("failed to read the running timer: {err:#}"));
+            })
+            .ok()
+            .flatten()
+            .filter(|saved| !saved.is_empty())?;
         serde_json::from_str(&saved)
             .inspect_err(|err| {
                 desktop_common::logging::log_error("focus_ui", format!("failed to read the running timer: {err}"));
@@ -73,6 +129,7 @@ impl FocusView {
             continuation: self.continuation.clone(),
             completed_in_chain: self.completed_in_chain,
             cycle: self.cycle,
+            asked: self.page.as_ref().and_then(|page| page.asked),
         });
         let Some(page) = self.page.as_mut().filter(|page| page.kept != running) else { return };
         let saved = running.as_ref().map_or(Ok(String::new()), serde_json::to_string);
@@ -86,6 +143,7 @@ impl FocusView {
 
     pub(super) fn forget_review(&mut self) {
         self.review_window = None;
+        self.forget_question();
         if let Some(page) = self.page.as_mut() {
             page.review = None;
         }

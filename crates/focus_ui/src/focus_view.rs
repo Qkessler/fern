@@ -1158,7 +1158,8 @@ impl FocusView {
                             .child(Icon::new(IconName::Play).size(IconSize::Small).color(Color::Accent)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_from_list(window, cx, |this, cx| this.start(Some(target.clone()), cx));
+                        let target = target.clone();
+                        this.start_from_list(window, cx, move |this, cx| this.start(Some(target), cx));
                     }));
                 let id = task.id;
                 div().test_id(move || format!("focus-task-{id}")).child(row).into_any_element()
@@ -1381,6 +1382,7 @@ impl Render for FocusView {
         if self.session_summary.day != today {
             self.session_summary = SessionSummaryCache::build(&self.sessions, today);
         }
+        self.resume_question(window, cx);
         if WidthClass::of(window) == WidthClass::Compact {
             return self.render_compact(clock, label, running, paused, window, cx);
         }
@@ -1388,6 +1390,8 @@ impl Render for FocusView {
             self.update_dial(cx);
             return self.render_page(clock, label, running, paused, window, cx);
         }
+        // Only the pages above show it, and a phone that turns gets here.
+        self.picker = None;
         let left = v_flex()
             .flex_1()
             .min_w_0()

@@ -570,7 +570,7 @@ impl FocusView {
                     .on_click(cx.listener(move |this, _, _, cx| this.update_stats(cx, |p| p.tab = i)))
             }));
         let header = |tabs| h_flex()
-            .debug_selector(|| "statistics-header".to_owned())
+            .test_id(|| "statistics-header".to_owned())
             .w_full()
             .max_w(px(1024.))
             .px(px(if narrow { 8. } else { 32. }))
@@ -606,7 +606,7 @@ impl FocusView {
             );
         let header = if compact {
             h_flex()
-                .debug_selector(|| "statistics-header".to_owned())
+                .test_id(|| "statistics-header".to_owned())
                 .w_full()
                 .flex_none()
                 .h(px(60.))

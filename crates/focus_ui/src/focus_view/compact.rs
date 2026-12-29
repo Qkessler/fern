@@ -25,7 +25,7 @@ impl FocusView {
         true
     }
 
-    /// Back to the timer from wherever the section is, unless it waits for an answer.
+    /// Back to the timer from wherever the section is.
     pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_stats(cx);
         self.go_back(window, cx);

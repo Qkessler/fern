@@ -801,7 +801,7 @@ impl FocusView {
             .child(div().pt_1().child(Label::new(strings.timer_mode).weight(FontWeight::SEMIBOLD)))
             .child(
                 h_flex()
-                    .h(px(33.))
+                    .h(ui::adaptive::touch_size(px(33.), cx))
                     .gap_3()
                     .child(
                         h_flex()
@@ -815,7 +815,7 @@ impl FocusView {
                     .child(
                         h_flex()
                             .w(px(79.))
-                            .h(px(33.))
+                            .h(ui::adaptive::touch_size(px(33.), cx))
                             .px_2()
                             .justify_center()
                             .rounded(px(6.))
@@ -823,13 +823,13 @@ impl FocusView {
                             .child(draft.minutes.clone()),
                     )
                     .child(Label::new(strings.timer_mins))
-                    .when(!touch, |row| row.children(row_presets)),
+                    .children(row_presets),
             )
             .when(!touch_presets.is_empty(), |panel| panel.child(h_flex().gap_2().children(touch_presets)))
             .child(
                 h_flex()
                     .id("timer-stopwatch")
-                    .h(px(33.))
+                    .h(ui::adaptive::touch_size(px(33.), cx))
                     .gap_2()
                     .cursor_pointer()
                     .child(radio(timer.stopwatch))
@@ -1234,6 +1234,7 @@ impl FocusView {
             .id(id)
             .test_id(move || id.to_owned())
             .relative()
+            .max_w_full()
             .child(ui::TouchHighlight::new("press"))
             .h(ui::adaptive::touch_size(px(28.), cx))
             .px_2()
@@ -1250,7 +1251,7 @@ impl FocusView {
             )
             .when(named, |el| {
                 let color = if active_noise { Color::Accent } else { Color::Muted };
-                el.child(Label::new(format!("{}: {name}", strings.focus_white_noise)).size(LabelSize::Small).color(color))
+                el.child(Label::new(format!("{}: {name}", strings.focus_white_noise)).size(LabelSize::Small).color(color).truncate())
             })
             .when(active_noise && !named, |el| {
                 el.child(Label::new(name).size(LabelSize::XSmall).color(Color::Accent))

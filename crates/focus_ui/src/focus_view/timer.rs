@@ -51,13 +51,15 @@ impl FocusView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        start: impl FnOnce(&mut Self, &mut Context<Self>),
+        start: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        if self.in_page() && self.running.as_ref().is_some_and(|running| running.on_break.is_none()) {
-            self.request_finish(window, cx);
-            if self.running.is_some() {
-                return;
-            }
+        self.catch_up(cx);
+        let runs = self.running.as_ref().is_some_and(|running| running.on_break.is_none());
+        if runs && !self.finish_prompt && let Some(page) = self.page.as_mut() {
+            page.next = Some(Box::new(start));
+            let paused = self.running.as_ref().is_some_and(|running| running.timer.is_paused());
+            self.ask_finish(paused, window, cx);
+            return;
         }
         start(self, cx);
     }
@@ -188,7 +190,7 @@ impl FocusView {
 
     /// When the running timer ended, if it did. What follows starts then in a page, which the
     /// system suspends while its user goes on, and now on a computer that slept.
-    fn due_completion(&self, now: i64) -> Option<i64> {
+    pub(super) fn due_completion(&self, now: i64) -> Option<i64> {
         let timer = &self.running.as_ref()?.timer;
         let due = !timer.is_paused() && timer.finished(now);
         due.then(|| if self.in_page() { timer.completed_at() } else { now })
@@ -291,7 +293,7 @@ impl FocusView {
     }
 
     pub fn toggle_pause(&mut self, cx: &mut Context<Self>) {
-        if self.finish_prompt { return; }
+        if self.finish_prompt || self.catch_up(cx) { return; }
         if self.stop_at_stopwatch_limit(now_ms(), cx) { return; }
         if let Some(running) = self.running.as_mut() {
             let now = now_ms();
@@ -392,7 +394,8 @@ impl FocusView {
             .when(tappable, |row| {
                 row.relative().cursor_pointer().child(ui::TouchHighlight::new("press")).on_click(cx.listener(
                     move |this, _, window, cx| {
-                        this.start_from_list(window, cx, |this, cx| this.start_from_timer(&tapped, cx));
+                        let timer = tapped.clone();
+                            this.start_from_list(window, cx, move |this, cx| this.start_from_timer(&timer, cx));
                     },
                 ))
             })
@@ -482,7 +485,8 @@ impl FocusView {
                         .tooltip(Tooltip::text(strings.focus_start))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.start_from_list(window, cx, |this, cx| this.start_from_timer(&played, cx));
+                            let timer = played.clone();
+                            this.start_from_list(window, cx, move |this, cx| this.start_from_timer(&timer, cx));
                         })),
                 )
             })

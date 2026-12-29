@@ -211,6 +211,7 @@ impl FocusReview {
         self.focus.update(cx, |focus, cx| {
             focus.finish_prompt = false;
             focus.forget_review();
+            if let Some(page) = focus.page.as_mut() { page.next = None; }
             if !self.paused && !self.limited && let Some(running) = focus.running.as_mut() { running.timer.resume(now_ms()); }
             cx.notify();
         });
@@ -240,6 +241,7 @@ impl FocusReview {
             focus.finish_prompt = false;
             focus.forget_review();
             focus.message = None;
+            focus.start_next_pick(cx);
             cx.notify();
         });
         self.close_window(window);
@@ -272,6 +274,7 @@ impl FocusReview {
             focus.forget_review();
             focus.message = None;
             focus.reload(cx);
+            focus.start_next_pick(cx);
             desktop_common::data_version::data_changed_scoped(
                 cx.entity_id(),
                 desktop_common::data_version::DataScope::FOCUS,

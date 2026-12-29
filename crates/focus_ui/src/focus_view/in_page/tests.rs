@@ -268,6 +268,21 @@ fn a_timer_picked_from_the_list_shows_the_running_clock(cx: &mut TestAppContext)
     view.read_with(cx, |view, _| {
         assert_eq!(view.running.as_ref().unwrap().timer.started_at, started - 10 * MINUTE);
     });
+    click(row, cx);
+    click("focus-finish-end", cx);
+    assert_eq!(store.focus_sessions().unwrap().len(), 1);
+    view.read_with(cx, |view, _| {
+        assert!(view.running.as_ref().unwrap().timer.started_at >= started, "the picked task starts by itself");
+    });
+
+    view.update(cx, |view, cx| {
+        view.finish(cx);
+        view.start_mode(true, cx);
+        view.running.as_mut().unwrap().timer.started_at -= 20 * MINUTE;
+    });
+    click("focus-open-timers", cx);
+    click(row, cx);
+    assert!(cx.debug_bounds("focus-finish-question").is_some(), "a stopwatch asks too");
 }
 
 #[gpui::test]
@@ -283,4 +298,54 @@ fn every_statistics_tab_fits_a_phone(cx: &mut TestAppContext) {
     }
     click("statistics-back", cx);
     view.read_with(cx, |view, _| assert!(view.stats.is_none()));
+}
+
+#[gpui::test]
+fn a_page_discarded_while_it_asks_asks_again(cx: &mut TestAppContext) {
+    for (minutes, stopwatch, asks) in [(10, false, "focus-finish-question"), (90, true, "focus-review")] {
+        let store = Rc::new(Store::open_in_memory().unwrap());
+        let (view, cx) = page_window(&store, PHONE, cx);
+        end_after(minutes, stopwatch, &view, cx);
+        let timer = view.read_with(cx, |view, _| view.running.as_ref().unwrap().timer);
+
+        let (reopened, cx) = page_window(&store, PHONE, cx);
+        assert!(cx.debug_bounds(asks).is_some());
+        reopened.read_with(cx, |view, _| assert_eq!(view.running.as_ref().unwrap().timer, timer));
+        reopened.update(cx, |view, cx| view.dismiss_transient(cx));
+        cx.run_until_parked();
+        reopened.read_with(cx, |view, _| assert!(!view.running.as_ref().unwrap().timer.is_paused()));
+    }
+}
+
+#[gpui::test]
+fn a_tap_right_after_a_suspension_finds_the_pomodoro_recorded(cx: &mut TestAppContext) {
+    for pauses in [true, false] {
+        let store = Rc::new(Store::open_in_memory().unwrap());
+        let (view, cx) = page_window(&store, PHONE, cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.start(None, cx);
+                view.running.as_mut().unwrap().timer.started_at -= 90 * MINUTE;
+                if pauses { view.toggle_pause(cx) } else { view.request_finish(window, cx) }
+            })
+        });
+        assert_eq!(store.focus_sessions().unwrap().len(), 1);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.running.as_ref().unwrap().on_break, Some(BreakKind::Short));
+            assert!(!view.finish_prompt);
+        });
+    }
+}
+
+#[gpui::test]
+fn a_stopwatch_at_its_limit_says_so_again(cx: &mut TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let view = page_view(&store, cx);
+    view.update(cx, |view, cx| view.start_mode(true, cx));
+    suspend_for(13 * 60, &view, cx);
+    for _ in 0..2 {
+        page_view(&store, cx).read_with(cx, |view, _| {
+            assert!(view.message.is_some() && view.running.as_ref().unwrap().timer.is_paused());
+        });
+    }
 }

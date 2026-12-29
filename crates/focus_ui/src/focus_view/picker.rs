@@ -442,7 +442,7 @@ impl FocusView {
             div()
                 .id(id)
                 .test_id(move || id.to_owned())
-                .active(|el| el.opacity(0.85))
+                .when(crate::touch::active(cx), |el| el.active(|el| el.opacity(0.85)))
                 .w(px(167.))
                 .flex_shrink(1.)
                 .h(px(47.))
