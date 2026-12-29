@@ -166,7 +166,15 @@ impl_workspace_section!(
     CalendarView,
     HorizonsView,
     MatrixView,
-    CountdownView,
+    CountdownView {
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |countdown, cx| countdown.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |countdown, cx| countdown.go_back(window, cx));
+        }
+    },
     LifeClockView,
     HabitView {
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
