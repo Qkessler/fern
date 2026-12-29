@@ -36,7 +36,8 @@ pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
 
 /// Fingers arrive here as a mouse, so only the gestures above can tell them apart.
 #[cfg(windows)]
-pub fn track_input(_: &Window, cx: &mut App) -> impl IntoElement + use<> {
+pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
+    crate::text_input::native_field::begin_frame(window, cx);
     thread_local! {
         static LAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
