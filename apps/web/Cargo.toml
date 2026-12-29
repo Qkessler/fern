@@ -1,0 +1,31 @@
+[package]
+name = "fern_web"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fern_web"
+path = "src/main.rs"
+
+[features]
+# Exposes window.__fernTest to script/verify-web. Never on in releases.
+test-hooks = ["dep:serde_json", "ui/test-hooks"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anyhow.workspace = true
+assets.workspace = true
+desktop_common.workspace = true
+fern_core.workspace = true
+fern_i18n.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+js-sys.workspace = true
+serde_json = { workspace = true, optional = true }
+theme.workspace = true
+todo_ui.workspace = true
+ui.workspace = true
+wasm-bindgen.workspace = true

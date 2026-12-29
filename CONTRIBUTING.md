@@ -37,7 +37,7 @@ cargo check --workspace --bins --locked
 cargo test --workspace --locked
 ```
 
-For shared code, use this short `wasm32` check during development. Run the full 20-package command from [the WASM CI job](.github/workflows/ci.yml) before submitting.
+For shared code, use this short `wasm32` check during development. Run the full 21-package command from [the WASM CI job](.github/workflows/ci.yml) before submitting.
 
 ```bash
 cargo check --target wasm32-unknown-unknown --locked -p fern_core -p desktop_common -p desktop_sync -p fern_i18n -p todo_ui

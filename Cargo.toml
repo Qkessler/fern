@@ -28,6 +28,7 @@ members = [
     "apps/cli",
     "apps/desktop",
     "apps/server",
+    "apps/web",
 ]
 
 [workspace.package]
@@ -55,6 +56,7 @@ fern_cli_install = { path = "crates/cli_install" }
 fern_core = { path = "crates/core" }
 fern_i18n = { path = "crates/i18n" }
 fern_server = { path = "apps/server" }
+fern_web = { path = "apps/web" }
 focus_ui = { path = "crates/focus_ui" }
 habit_ui = { path = "crates/habit_ui" }
 horizons_ui = { path = "crates/horizons_ui" }

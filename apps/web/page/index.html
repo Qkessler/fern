@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Fern</title>
+<link rel="icon" type="image/png" href="{{assets}}/icon.png">
+<link rel="stylesheet" href="{{assets}}/page.css">
+<link rel="modulepreload" href="{{assets}}/fern_web.js">
+<link rel="preload" href="{{assets}}/fern_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+<script type="module" src="{{assets}}/boot.js"></script>
+</head>
+<body>
+<div id="boot" role="status" aria-label="Fern">
+  <img src="{{assets}}/icon.png" alt="" width="64" height="64">
+  <div id="boot-spinner"></div>
+</div>
+<div id="failure" role="alert" hidden>
+  <h1></h1>
+  <p></p>
+  <button type="button"></button>
+</div>
+</body>
+</html>

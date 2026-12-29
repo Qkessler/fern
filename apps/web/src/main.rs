@@ -1,0 +1,23 @@
+//! Fern in the browser: a thin shell that mounts the shared views. Build it with `script/web-build`.
+
+#[cfg(target_arch = "wasm32")]
+mod app;
+#[cfg(target_arch = "wasm32")]
+mod page;
+#[cfg(target_arch = "wasm32")]
+mod shell;
+#[cfg(target_arch = "wasm32")]
+mod storage;
+#[cfg(all(target_arch = "wasm32", feature = "test-hooks"))]
+mod test_hooks;
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    app::run();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    eprintln!("Fern's web app runs in a browser. Build it with script/web-build.");
+    std::process::exit(1);
+}

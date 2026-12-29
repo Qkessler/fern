@@ -34,6 +34,7 @@ Fern uses a layered Cargo workspace so crates compile in parallel and edits to o
   - `apps/desktop` (`fern_desktop`): profile startup and recovery (`profile.rs`) and the thin window shell (`main.rs`, `app_view.rs`, `sidebar.rs`, `title_bar.rs`, `settings_window.rs`, `quick_add_window.rs`, `reminders.rs`, `hotkeys.rs`, `tray.rs`, `updater.rs`).
   - `apps/cli` (`fern_cli`): lightweight CLI (`fern-cli`) for tasks, search, JSON output, and silent IPC reload.
   - `apps/server` (`fern_server`): optional self-hosted HTTP sync server (Protocol v3).
+  - `apps/web` (`fern_web`): thin browser shell for wasm32. Build with `script/web-build`, verify with `script/verify-web` (see `docs/architecture.md`).
 
 ### Strict Architectural Rules
 1. **Keep `apps/desktop` thin.** Put feature UI code in its corresponding `crates/<feature>_ui` crate (or create a new crate if adding a major section). Never dump large new views into `apps/desktop`.
