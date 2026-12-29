@@ -362,7 +362,11 @@ impl Render for TaskDetail {
             .map(|el| match self.sticky_style {
                 Some(style) => el.text_color(gpui::rgb(style.foreground())),
                 None => el
-                    .bg(theme.colors().background)
+                    .bg(if self.calendar_card && ui::WidthClass::of(window) == ui::WidthClass::Compact {
+                        theme.colors().elevated_surface_background
+                    } else {
+                        theme.colors().background
+                    })
                     .text_color(theme.colors().text)
                     .when(!self.card, |el| el.border_l_1().border_color(theme.colors().border)),
             });
