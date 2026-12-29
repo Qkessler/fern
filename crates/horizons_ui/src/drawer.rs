@@ -16,6 +16,7 @@ use ui::{
     Icon, IconButton, IconName, IconSize, Label, LabelSize, Switch, Tooltip, popover, v_scroll,
 };
 
+use crate::compact::{is_touch, text_size};
 use crate::column::{ColumnTarget, HorizonSlot};
 use crate::prompts;
 use crate::{
@@ -125,9 +126,11 @@ impl HorizonsView {
         items.into_iter().filter(|task| matches(task)).collect()
     }
 
-    pub(super) fn render_drawer(&self, task_id: Id, today: NaiveDate, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
+    /// Where the open task can go, as chips.
+    pub(crate) fn render_destination_chips(&self, task_id: Id, today: NaiveDate, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let colors = cx.theme().colors().clone();
         let strings = i18n::t(cx);
+        let touch = is_touch(cx);
         let task = self.tasks.iter().find(|t| t.id == task_id);
         let current_due = task.and_then(|t| t.due_date);
         let current_horizon = task.and_then(|t| t.horizon);
@@ -182,6 +185,53 @@ impl HorizonsView {
             ),
         ];
 
+        chips.into_iter().map(|(key, label, dest, active)| {
+            div()
+                .id(SharedString::from(format!("horizons-chip-{key}")))
+                .test_id(move || format!("horizons-chip-{key}"))
+                .px(px(8.))
+                .py(px(3.))
+                    .when(touch, |el| el.flex_none().h(ui::adaptive::TOUCH_TARGET).px_3().flex().items_center())
+                .rounded(px(5.))
+                .border_1()
+                .cursor_pointer()
+                .border_color(if active {
+                    colors.accent.opacity(0.6)
+                } else {
+                    colors.border_variant
+                })
+                .bg(if active {
+                    colors.accent.opacity(0.12)
+                } else {
+                    colors.panel_background.opacity(0.6)
+                })
+                .when(!active, |el| el.hover(|s| s.bg(colors.ghost_element_hover)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.assign_drawer_destination(task_id, dest, cx);
+                    window.focus(&this.focus_handle, cx);
+                }))
+                .child(
+                    Label::new(label)
+                        .size(if touch { LabelSize::Default } else { LabelSize::XSmall })
+                        .weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .color(if active {
+                            Color::Accent
+                        } else {
+                            Color::Muted
+                        }),
+                )
+        })
+        .map(IntoElement::into_any_element)
+        .collect()
+    }
+
+    pub(super) fn render_drawer(&self, task_id: Id, today: NaiveDate, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let strings = i18n::t(cx);
         let scrim_opacity = if cx.theme().is_dark() { 0.25 } else { 0.08 };
 
         div()
@@ -191,7 +241,7 @@ impl HorizonsView {
             .child(
                 div()
                     .id("horizons-drawer-scrim")
-                    .debug_selector(|| "horizons-drawer-scrim".to_owned())
+                    .test_id(|| "horizons-drawer-scrim".to_owned())
                     .absolute()
                     .inset_0()
                     .bg(gpui::black().opacity(scrim_opacity))
@@ -202,7 +252,7 @@ impl HorizonsView {
             .child(
                 v_flex()
                     .id("horizons-drawer")
-                    .debug_selector(|| "horizons-drawer".to_owned())
+                    .test_id(|| "horizons-drawer".to_owned())
                     .occlude()
                     .absolute()
                     .top_0()
@@ -234,7 +284,7 @@ impl HorizonsView {
                                     )
                                     .child(
                                         div()
-                                            .debug_selector(|| "horizons-drawer-close".to_owned())
+                                            .test_id(|| "horizons-drawer-close".to_owned())
                                             .child(
                                                 IconButton::new("horizons-drawer-close", IconName::X)
                                                     .size(px(24.))
@@ -251,50 +301,17 @@ impl HorizonsView {
                                 h_flex()
                                     .flex_wrap()
                                     .gap(px(5.))
-                                    .children(chips.into_iter().map(|(key, label, dest, active)| {
-                                        div()
-                                            .id(SharedString::from(format!("horizons-chip-{key}")))
-                                            .debug_selector(move || format!("horizons-chip-{key}"))
-                                            .px(px(8.))
-                                            .py(px(3.))
-                                            .rounded(px(5.))
-                                            .border_1()
-                                            .cursor_pointer()
-                                            .border_color(if active {
-                                                colors.accent.opacity(0.6)
-                                            } else {
-                                                colors.border_variant
-                                            })
-                                            .bg(if active {
-                                                colors.accent.opacity(0.12)
-                                            } else {
-                                                colors.panel_background.opacity(0.6)
-                                            })
-                                            .when(!active, |el| el.hover(|s| s.bg(colors.ghost_element_hover)))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.assign_drawer_destination(task_id, dest, cx);
-                                                window.focus(&this.focus_handle, cx);
-                                            }))
-                                            .child(
-                                                Label::new(label)
-                                                    .size(LabelSize::XSmall)
-                                                    .weight(if active {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    })
-                                                    .color(if active {
-                                                        Color::Accent
-                                                    } else {
-                                                        Color::Muted
-                                                    }),
-                                            )
-                                    })),
+                                    .children(self.render_destination_chips(task_id, today, cx)),
                             ),
                     )
                     .child(div().flex_1().min_h_0().child(self.detail.clone())),
             )
             .into_any_element()
+    }
+
+    fn close_popover(&mut self, _: &gpui::MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.active_popover = None;
+        cx.notify();
     }
 
     pub(super) fn render_filter_popover(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -320,8 +337,11 @@ impl HorizonsView {
             (Some(Priority::Low), strings.priority_low),
         ];
 
+        let touch = is_touch(cx);
+        let caption = if touch { LabelSize::Small } else { LabelSize::XSmall };
+        let row = if touch { LabelSize::Default } else { LabelSize::Small };
         let content = v_flex()
-            .w(px(252.))
+            .map(|el| if self.compact { el.w_full() } else { el.w(px(if touch { 320. } else { 252. })) })
             .gap(px(10.))
             .p(px(6.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -338,9 +358,10 @@ impl HorizonsView {
                         el.child(
                             div()
                                 .id("horizons-filter-reset")
-                                .debug_selector(|| "horizons-filter-reset".to_owned())
+                                .test_id(|| "horizons-filter-reset".to_owned())
                                 .px(px(6.))
                                 .py(px(2.))
+                                .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).px_2().flex().items_center())
                                 .rounded(px(4.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(colors.ghost_element_hover))
@@ -352,7 +373,7 @@ impl HorizonsView {
                                 }))
                                 .child(
                                     Label::new(strings.horizons_reset_filters)
-                                        .size(LabelSize::XSmall)
+                                        .size(caption)
                                         .color(Color::Accent),
                                 ),
                         )
@@ -364,7 +385,7 @@ impl HorizonsView {
                     .gap(px(4.))
                     .child(
                         Label::new(strings.horizons_boards)
-                            .size(LabelSize::XSmall)
+                            .size(caption)
                             .color(Color::Muted),
                     )
                     .child(
@@ -416,7 +437,7 @@ impl HorizonsView {
                         .gap(px(4.))
                         .child(
                             Label::new(strings.tags)
-                                .size(LabelSize::XSmall)
+                                .size(caption)
                                 .color(Color::Muted),
                         )
                         .child(
@@ -462,7 +483,7 @@ impl HorizonsView {
                     .gap(px(4.))
                     .child(
                         Label::new(strings.filter_priority)
-                            .size(LabelSize::XSmall)
+                            .size(caption)
                             .color(Color::Muted),
                     )
                     .child(h_flex().flex_wrap().gap(px(4.)).children(
@@ -488,9 +509,10 @@ impl HorizonsView {
             .child(
                 h_flex()
                     .id("horizons-toggle-completed")
-                    .debug_selector(|| "horizons-toggle-completed".to_owned())
+                    .test_id(|| "horizons-toggle-completed".to_owned())
                     .w_full()
                     .py(px(3.))
+                    .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET))
                     .px(px(4.))
                     .rounded(px(5.))
                     .items_center()
@@ -502,17 +524,18 @@ impl HorizonsView {
                         this.persist_bool_setting(SETTING_SHOW_COMPLETED, this.show_completed);
                         cx.notify();
                     }))
-                    .child(Label::new(strings.horizons_show_completed).size(LabelSize::Small))
+                    .child(Label::new(strings.horizons_show_completed).size(row))
                     .child(Switch::new().toggle_state(self.show_completed)),
             );
 
         popover(cx)
             .id("horizons-filter-popover")
-            .debug_selector(|| "horizons-filter-popover".to_owned())
+            .test_id(|| "horizons-filter-popover".to_owned())
+            .when(self.uses_sheets(cx), |el| el.on_mouse_down_out(cx.listener(Self::close_popover)))
             .child(
                 v_scroll("horizons-filter-scroll", div().id("horizons-filter-body").child(content))
                     .compact()
-                    .max_h(px(420.)),
+                    .when(!self.uses_sheets(cx), |el| el.max_h(px(if touch { 640. } else { 420. }))),
             )
             .into_any_element()
     }
@@ -527,14 +550,17 @@ impl HorizonsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
+        let touch = is_touch(cx);
+        let caption = if touch { LabelSize::Default } else { LabelSize::XSmall };
         let suffix = id_suffix.into();
         let selector = format!("horizons-filter-{suffix}");
 
         h_flex()
             .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector)
+            .test_id(move || selector)
             .px(px(7.))
             .py(px(3.))
+            .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).px_3())
             .rounded(px(5.))
             .gap(px(4.))
             .border_1()
@@ -556,7 +582,7 @@ impl HorizonsView {
             .when_some(dot, |el, c| el.child(div().size(px(6.)).rounded_full().bg(c)))
             .child(
                 Label::new(label)
-                    .size(LabelSize::XSmall)
+                    .size(caption)
                     .color(if active { Color::Accent } else { Color::Muted }),
             )
             .into_any_element()
@@ -566,56 +592,64 @@ impl HorizonsView {
         let colors = cx.theme().colors();
         let strings = i18n::t(cx);
 
+        let touch = is_touch(cx);
+        let caption = if touch { LabelSize::Small } else { LabelSize::XSmall };
+        let row = if touch { LabelSize::Default } else { LabelSize::Small };
         let content = v_flex()
-            .w(px(260.))
+            .map(|el| if self.compact { el.w_full() } else { el.w(px(if touch { 320. } else { 260. })) })
             .gap(px(8.))
             .p(px(6.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Label::new(strings.horizons_columns)
-                    .size(LabelSize::XSmall)
-                    .weight(FontWeight::SEMIBOLD)
-                    .color(Color::Muted),
-            )
-            .child(
-                v_flex().gap(px(2.)).children(HorizonSlot::ALL.into_iter().map(|slot| {
-                    let visible = !self.collapsed_cols.contains(&slot);
-                    let label = if slot == HorizonSlot::Inbox { self.inbox_label(strings) } else { slot.full_label(strings) };
-                    let slot_key = slot.key();
-                    h_flex()
-                        .id(SharedString::from(format!("horizons-opt-col-{slot_key}")))
-                        .debug_selector(move || format!("horizons-opt-col-{slot_key}"))
-                        .w_full()
-                        .px(px(6.))
-                        .py(px(4.))
-                        .rounded(px(5.))
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(colors.ghost_element_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_slot_collapsed(slot, cx);
-                        }))
-                        .child(Label::new(label).size(LabelSize::Small))
-                        .child(
-                            Icon::new(IconName::Check)
-                                .size(IconSize::Small)
-                                .color(if visible {
-                                    colors.accent
-                                } else {
-                                    gpui::transparent_black()
-                                }),
-                        )
-                })),
-            )
-            .child(div().w_full().h(px(1.)).bg(colors.border_variant))
+            // A compact window shows every period, one at a time.
+            .when(!self.compact, |el| {
+                el.child(
+                    Label::new(strings.horizons_columns)
+                        .size(caption)
+                        .weight(FontWeight::SEMIBOLD)
+                        .color(Color::Muted),
+                )
+                .child(
+                    v_flex().gap(px(2.)).children(HorizonSlot::ALL.into_iter().map(|slot| {
+                        let visible = !self.collapsed_cols.contains(&slot);
+                        let label = if slot == HorizonSlot::Inbox { self.inbox_label(strings) } else { slot.full_label(strings) };
+                        let slot_key = slot.key();
+                        h_flex()
+                            .id(SharedString::from(format!("horizons-opt-col-{slot_key}")))
+                            .test_id(move || format!("horizons-opt-col-{slot_key}"))
+                            .w_full()
+                            .px(px(6.))
+                            .py(px(4.))
+                            .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET))
+                            .rounded(px(5.))
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.ghost_element_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_slot_collapsed(slot, cx);
+                            }))
+                            .child(Label::new(label).size(row))
+                            .child(
+                                Icon::new(IconName::Check)
+                                    .size(IconSize::Small)
+                                    .color(if visible {
+                                        colors.accent
+                                    } else {
+                                        gpui::transparent_black()
+                                    }),
+                            )
+                    })),
+                )
+                .child(div().w_full().h(px(1.)).bg(colors.border_variant))
+            })
             .child(
                 h_flex()
                     .id("horizons-opt-dated-week")
-                    .debug_selector(|| "horizons-opt-dated-week".to_owned())
+                    .test_id(|| "horizons-opt-dated-week".to_owned())
                     .w_full()
                     .px(px(6.))
                     .py(px(4.))
+                    .when(touch, |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                     .rounded(px(5.))
                     .items_center()
                     .justify_between()
@@ -632,7 +666,7 @@ impl HorizonsView {
                     }))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Label::new(strings.horizons_show_dated_in_week).size(LabelSize::Small),
+                            Label::new(strings.horizons_show_dated_in_week).size(row),
                         ),
                     )
                     .child(Switch::new().toggle_state(self.show_dated_in_week)),
@@ -640,10 +674,11 @@ impl HorizonsView {
             .child(
                 h_flex()
                     .id("horizons-opt-prompt")
-                    .debug_selector(|| "horizons-opt-prompt".to_owned())
+                    .test_id(|| "horizons-opt-prompt".to_owned())
                     .w_full()
                     .px(px(6.))
                     .py(px(4.))
+                    .when(touch, |el| el.min_h(ui::adaptive::TOUCH_TARGET))
                     .rounded(px(5.))
                     .items_center()
                     .justify_between()
@@ -657,7 +692,7 @@ impl HorizonsView {
                     }))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Label::new(strings.horizons_show_prompt).size(LabelSize::Small),
+                            Label::new(strings.horizons_show_prompt).size(row),
                         ),
                     )
                     .child(Switch::new().toggle_state(self.show_prompt)),
@@ -665,7 +700,8 @@ impl HorizonsView {
 
         popover(cx)
             .id("horizons-options-popover")
-            .debug_selector(|| "horizons-options-popover".to_owned())
+            .test_id(|| "horizons-options-popover".to_owned())
+            .when(self.uses_sheets(cx), |el| el.on_mouse_down_out(cx.listener(Self::close_popover)))
             .child(content)
             .into_any_element()
     }
@@ -679,22 +715,24 @@ impl HorizonsView {
         h_flex()
             .flex_none()
             .w_full()
-            .justify_end()
             .items_center()
-            .px_4()
-            .py_1()
-            .border_t_1()
-            .border_color(colors.border_variant)
+            .map(|el| {
+                if self.compact {
+                    el.mt_4()
+                } else {
+                    el.justify_end().px_4().py_1().border_t_1().border_color(colors.border_variant)
+                }
+            })
             .child(
                 div()
                     .id("horizons-prompt")
-                    .debug_selector(|| "horizons-prompt".to_owned())
+                    .test_id(|| "horizons-prompt".to_owned())
                     .max_w_full()
                     .px(px(8.))
-                    .py(px(3.))
+                    .py(px(if is_touch(cx) { 12. } else { 3. }))
                     .rounded(px(6.))
-                    .text_size(px(11.))
-                    .line_height(px(15.5))
+                    .text_size(text_size(11., 14., cx))
+                    .line_height(text_size(15.5, 20., cx))
                     .text_color(colors.text_muted.opacity(0.72))
                     .cursor_pointer()
                     .hover(|s| s.text_color(colors.text).bg(colors.ghost_element_hover.opacity(0.75)))

@@ -10,8 +10,9 @@ use gpui::{AnyElement, Context, FontWeight, MouseButton, SharedString, div, px};
 use task_ui::drag::DraggedTask;
 use task_ui::task_rows;
 use ui::prelude::*;
-use ui::{Checkbox, Icon, IconName, IconSize, Label, LabelSize, Tooltip, v_scroll};
+use ui::{Checkbox, Icon, IconName, IconSize, Label, LabelSize, Placement, PopoverAttachment, Tooltip, v_scroll};
 
+use crate::compact::{is_touch, text_size};
 use crate::{HorizonsMode, HorizonsView};
 
 /// Minimum width of an open column in panoramic `Horizons` mode:
@@ -19,6 +20,8 @@ use crate::{HorizonsMode, HorizonsView};
 pub(crate) const PANORAMIC_MIN_WIDTH: f32 = 152.;
 /// Minimum width of an open column in zoomed Time Scale strip modes (`Days`..`Decades`).
 pub(crate) const STRIP_MIN_WIDTH: f32 = 192.;
+/// The least width of any open column that leaves a finger room between its controls.
+const TOUCH_MIN_WIDTH: f32 = 240.;
 /// Width of a collapsed horizon vertical strip (`Q4`, `20-е`, etc.).
 pub(crate) const COLLAPSED_STRIP_WIDTH: f32 = 28.;
 
@@ -140,7 +143,7 @@ impl ColumnTarget {
         }
     }
 
-    fn label(self, today: NaiveDate, strings: &Strings) -> String {
+    pub(crate) fn label(self, today: NaiveDate, strings: &Strings) -> String {
         match self {
             Self::Inbox => strings.inbox.to_owned(),
             Self::Unscheduled => strings.group_no_date.to_owned(),
@@ -279,8 +282,8 @@ impl HorizonsView {
 
         div()
             .id(SharedString::from(format!("horizons-strip-{slot_key}")))
-            .debug_selector(move || format!("horizons-strip-{slot_key}"))
-            .w(px(COLLAPSED_STRIP_WIDTH))
+            .test_id(move || format!("horizons-strip-{slot_key}"))
+            .w(touch_size(px(COLLAPSED_STRIP_WIDTH), cx))
             .flex_none()
             .h_full()
             .bg(colors.panel_background.opacity(0.35))
@@ -368,7 +371,7 @@ impl HorizonsView {
 
         let title_el = div()
             .id(SharedString::from(format!("horizons-col-title-{col_key}")))
-            .debug_selector({
+            .test_id({
                 let key = col_key.clone();
                 move || format!("horizons-col-title-{key}")
             })
@@ -387,13 +390,14 @@ impl HorizonsView {
                         this.period_offset = zoom_offset;
                     }))
             })
-            .child(spec.title);
+            .child(spec.title.clone());
 
         let header = h_flex()
             .group(header_group.clone())
             .relative()
             .w_full()
             .px(px(13.))
+            .when(is_touch(cx) && spec.slot.is_some(), |el| el.pr(ui::adaptive::TOUCH_TARGET))
             .pt(px(12.))
             .pb(px(10.))
             .items_center()
@@ -414,7 +418,7 @@ impl HorizonsView {
                         )
                     })
                     .child(title_el)
-                    .when_some(spec.subtitle, |el, sub| {
+                    .when_some(spec.subtitle.clone(), |el, sub| {
                         el.child(
                             div()
                                 .flex_1()
@@ -436,17 +440,17 @@ impl HorizonsView {
                 el.child(
                     div()
                         .id(SharedString::from(format!("horizons-collapse-{slot_key}")))
-                        .debug_selector(move || format!("horizons-collapse-{slot_key}"))
+                        .test_id(move || format!("horizons-collapse-{slot_key}"))
                         .absolute()
-                        .right(px(8.))
-                        .top(px(14.))
-                        .size(px(20.))
+                        .right(px(if is_touch(cx) { 0. } else { 8. }))
+                        .top(px(if is_touch(cx) { 2. } else { 14. }))
+                        .size(touch_size(px(20.), cx))
                         .rounded(px(5.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .opacity(0.)
+                        .opacity(if is_touch(cx) { 0.85 } else { 0. })
                         .group_hover(header_group.clone(), |s| {
                             s.opacity(0.85).bg(colors.background.opacity(0.92))
                         })
@@ -459,10 +463,78 @@ impl HorizonsView {
                 )
             });
 
+        let body_items = self.render_column_body(&spec, today, px(if pager.is_some() { 12. } else { 56. }), cx);
+
+        // Keep the focus handles of the controls stable as their period changes.
+        // The scroll viewport and task body remain keyed by the exact target.
+        let column_id = spec.slot.map(HorizonSlot::key).unwrap_or(&col_key);
+        let mut col = div()
+            .id(SharedString::from(format!("horizons-col-{column_id}")))
+            .test_id(move || format!("horizons-col-{col_key_for_selector}"))
+            .when_some(self.landed.filter(|(to, _)| *to == target), |el, (_, start)| {
+                let t = ui::motion::elapsed(start, cx.background_executor().now(), ui::motion::FLOURISH);
+                el.bg(colors.accent.opacity(0.13 * (1. - t)))
+            })
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_t_2()
+            .border_color(gpui::transparent_black())
+            .when(!is_last, |el| el.border_r_1().border_color(colors.border_variant.opacity(0.65)))
+            .drag_over::<DraggedTask>(|style, _, _, cx| {
+                let c = cx.theme().colors();
+                style
+                    .bg(c.accent.opacity(0.06))
+                    .border_t_2()
+                    .border_color(c.accent)
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedTask, _, cx| {
+                this.handle_drop_on_column(dragged.id, target, cx);
+            }))
+            .child(header)
+            .child(
+                v_scroll(SharedString::from(format!("horizons-vscroll-{col_key}")), body_items)
+                    .flex_1()
+                    .min_h_0(),
+            );
+
+        if let Some((slot, pager)) = pager {
+            let group = SharedString::from(format!("horizons-column-{}", slot.key()));
+            let focused = window.last_input_was_keyboard() && pager.focus.contains_focused(window, cx);
+            col = col
+                .group(group.clone())
+                .track_focus(&pager.focus)
+                .child(self.render_column_pager(slot, target, today, group, focused, cx));
+        }
+
+        if spec.slot.is_none() && matches!(target, ColumnTarget::Inbox | ColumnTarget::Unscheduled) {
+            col = col.w_full().max_w(px(720.)).mx_auto();
+        } else {
+            let mouse_width = if spec.slot.is_some() { PANORAMIC_MIN_WIDTH } else { STRIP_MIN_WIDTH };
+            let min_width = if is_touch(cx) { TOUCH_MIN_WIDTH } else { mouse_width };
+            col = col.flex_1().min_w(px(min_width));
+        }
+
+        col.into_any_element()
+    }
+
+    /// The tasks of a column. In a compact window it is all there is of one, with a button for adding.
+    pub(crate) fn render_column_body(
+        &self,
+        spec: &ColumnSpec<'_>,
+        today: NaiveDate,
+        end: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = cx.theme().colors().clone();
+        let strings = i18n::t(cx);
+        let target = spec.target;
+        let col_key = target.debug_key();
+
         let mut body_items = div()
             .id(SharedString::from(format!("horizons-col-body-{col_key}")))
-            .px(px(9.))
-            .pb(px(if pager.is_some() { 12. } else { 56. }))
+            .px(px(if self.compact { 12. } else { 9. }))
+            .pb(end)
             .flex()
             .flex_col()
             .gap(px(2.));
@@ -545,58 +617,10 @@ impl HorizonsView {
         }
 
         // 5. Inline "Добавить…" creator at bottom of column.
-        body_items = body_items.child(self.render_inline_add(&col_key, target, cx));
-
-        // Keep the focus handles of the controls stable as their period changes.
-        // The scroll viewport and task body remain keyed by the exact target.
-        let column_id = spec.slot.map(HorizonSlot::key).unwrap_or(&col_key);
-        let mut col = div()
-            .id(SharedString::from(format!("horizons-col-{column_id}")))
-            .debug_selector(move || format!("horizons-col-{col_key_for_selector}"))
-            .when_some(self.landed.filter(|(to, _)| *to == target), |el, (_, start)| {
-                let t = ui::motion::elapsed(start, cx.background_executor().now(), ui::motion::FLOURISH);
-                el.bg(colors.accent.opacity(0.13 * (1. - t)))
-            })
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_t_2()
-            .border_color(gpui::transparent_black())
-            .when(!is_last, |el| el.border_r_1().border_color(colors.border_variant.opacity(0.65)))
-            .drag_over::<DraggedTask>(|style, _, _, cx| {
-                let c = cx.theme().colors();
-                style
-                    .bg(c.accent.opacity(0.06))
-                    .border_t_2()
-                    .border_color(c.accent)
-            })
-            .on_drop(cx.listener(move |this, dragged: &DraggedTask, _, cx| {
-                this.handle_drop_on_column(dragged.id, target, cx);
-            }))
-            .child(header)
-            .child(
-                v_scroll(SharedString::from(format!("horizons-vscroll-{col_key}")), body_items)
-                    .flex_1()
-                    .min_h_0(),
-            );
-
-        if let Some((slot, pager)) = pager {
-            let group = SharedString::from(format!("horizons-column-{}", slot.key()));
-            let focused = window.last_input_was_keyboard() && pager.focus.contains_focused(window, cx);
-            col = col
-                .group(group.clone())
-                .track_focus(&pager.focus)
-                .child(self.render_column_pager(slot, target, today, group, focused, cx));
+        if !self.compact {
+            body_items = body_items.child(self.render_inline_add(&col_key, target, cx));
         }
-
-        if spec.slot.is_none() && matches!(target, ColumnTarget::Inbox | ColumnTarget::Unscheduled) {
-            col = col.w_full().max_w(px(720.)).mx_auto();
-        } else {
-            let min_width = if spec.slot.is_some() { PANORAMIC_MIN_WIDTH } else { STRIP_MIN_WIDTH };
-            col = col.flex_1().min_w(px(min_width));
-        }
-
-        col.into_any_element()
+        body_items
     }
 
     fn render_column_pager(
@@ -615,11 +639,11 @@ impl HorizonsView {
         let button = |action: &'static str, label: String, step: Option<i32>| {
             div()
                 .id(action)
-                .debug_selector(move || format!("horizons-{key}-{action}"))
+                .test_id(move || format!("horizons-{key}-{action}"))
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(26.))
+                .h(touch_size(px(26.), cx))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(gpui::transparent_black())
@@ -645,7 +669,7 @@ impl HorizonsView {
         };
         let arrow = |action, icon, delta| {
             button(action, target.shift(delta).label(today, strings), Some(delta))
-                .w(px(26.))
+                .w(touch_size(px(26.), cx))
                 .flex_none()
                 .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
         };
@@ -662,7 +686,7 @@ impl HorizonsView {
             .child(
                 h_flex()
                     .id("period-controls")
-                    .debug_selector(move || format!("horizons-{key}-pager"))
+                    .test_id(move || format!("horizons-{key}-pager"))
                     .role(gpui::Role::Group)
                     .aria_label(target.label(today, strings))
                     .tab_group()
@@ -670,7 +694,7 @@ impl HorizonsView {
                     .rounded(px(8.))
                     .bg(colors.element_hover.opacity(0.7))
                     .p(px(2.))
-                    .opacity(if focused { 1. } else { 0. })
+                    .opacity(if focused || is_touch(cx) { 1. } else { 0. })
                     .group_hover(group, |s| s.opacity(1.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(arrow("previous", IconName::ChevronLeft, -1))
@@ -702,6 +726,7 @@ impl HorizonsView {
         let theme = cx.theme().clone();
         let colors = theme.colors();
         let strings = i18n::t(cx);
+        let touch = is_touch(cx);
         let collapsed = self.collapsed_rollovers.contains(col_key);
         let count = rollover.len();
         let ids: Vec<Id> = rollover.iter().map(|t| t.id).collect();
@@ -721,7 +746,7 @@ impl HorizonsView {
             .child(
                 div()
                     .id(SharedString::from(format!("rollover-toggle-{col_key}")))
-                    .debug_selector({
+                    .test_id({
                         let k = col_key.to_owned();
                         move || format!("rollover-toggle-{k}")
                     })
@@ -729,6 +754,7 @@ impl HorizonsView {
                     .flex()
                     .items_center()
                     .gap(px(3.))
+                    .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).pr_2())
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_rollover_collapsed(&toggle_key, cx);
@@ -739,12 +765,12 @@ impl HorizonsView {
                         } else {
                             IconName::ChevronDown
                         })
-                        .size(IconSize::Custom(px(11.)))
+                        .size(IconSize::Custom(text_size(11., 16., cx)))
                         .color(Color::Muted),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(text_size(10.5, 14., cx))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.text_muted)
                             .whitespace_nowrap()
@@ -754,10 +780,11 @@ impl HorizonsView {
             .child(
                 div()
                     .id(SharedString::from(format!("rollover-move-all-{col_key}")))
-                    .debug_selector(move || format!("rollover-move-all-{col_key_owned}"))
+                    .test_id(move || format!("rollover-move-all-{col_key_owned}"))
                     .flex_none()
                     .px(px(5.))
                     .py(px(1.))
+                    .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).px_2().flex().items_center())
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.accent.opacity(0.12)))
@@ -767,7 +794,7 @@ impl HorizonsView {
                     }))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(text_size(10.5, 14., cx))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.accent)
                             .whitespace_nowrap()
@@ -798,13 +825,13 @@ impl HorizonsView {
 
                     h_flex()
                         .id(SharedString::from(format!("rollover-item-{task_id}")))
-                        .debug_selector(move || format!("rollover-item-{task_id}"))
+                        .test_id(move || format!("rollover-item-{task_id}"))
                         .group(group.clone())
                         .w_full()
                         .items_start()
-                        .gap(px(5.))
-                        .px(px(2.))
-                        .py(px(2.5))
+                        .gap(px(if touch { 10. } else { 5. }))
+                        .px(px(if touch { 4. } else { 2. }))
+                        .py(px(if touch { 10. } else { 2.5 }))
                         .rounded(px(5.))
                         .cursor_pointer()
                         .hover(|s| s.bg(colors.ghost_element_hover))
@@ -814,7 +841,7 @@ impl HorizonsView {
                         .child(
                             div().flex_none().pt(px(2.)).child(
                                 Checkbox::new(SharedString::from(format!("rollover-cb-{task_id}")))
-                                    .size(px(13.5))
+                                    .size(text_size(13.5, 18., cx))
                                     .toggle_state(task.is_completed())
                                     .animate_completion(completion_mark::started(task_id, cx))
                                     .tint(tint)
@@ -833,8 +860,8 @@ impl HorizonsView {
                                     div()
                                         .w_full()
                                         .min_w_0()
-                                        .text_size(px(12.))
-                                        .line_height(px(16.5))
+                                        .text_size(text_size(12., 15., cx))
+                                        .line_height(text_size(16.5, 21., cx))
                                         .text_color(colors.text)
                                         .child(title),
                                 )
@@ -845,8 +872,8 @@ impl HorizonsView {
                                                 .px(px(4.))
                                                 .rounded(px(3.))
                                                 .bg(theme.status().warning.opacity(0.12))
-                                                .text_size(px(10.))
-                                                .line_height(px(14.))
+                                                .text_size(text_size(10., 12., cx))
+                                                .line_height(text_size(14., 18., cx))
                                                 .text_color(theme.status().warning)
                                                 .child(badge),
                                         ),
@@ -856,15 +883,15 @@ impl HorizonsView {
                         .child(
                             div()
                                 .id(SharedString::from(format!("rollover-move-one-{task_id}")))
-                                .debug_selector(move || format!("rollover-move-one-{task_id}"))
+                                .test_id(move || format!("rollover-move-one-{task_id}"))
                                 .flex_none()
-                                .size(px(18.))
+                                .map(|el| if touch { el.size(ui::adaptive::TOUCH_TARGET).my(px(-10.)) } else { el.size(px(18.)) })
                                 .rounded(px(4.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .opacity(0.45)
+                                .opacity(if touch { 1. } else { 0.45 })
                                 .group_hover(group, |s| s.opacity(1.))
                                 .hover(|s| s.bg(colors.accent.opacity(0.14)))
                                 .tooltip(Tooltip::text(strings.horizons_move_here))
@@ -874,7 +901,7 @@ impl HorizonsView {
                                 }))
                                 .child(
                                     Icon::new(IconName::SquareArrowRight)
-                                        .size(IconSize::Custom(px(11.)))
+                                        .size(IconSize::Custom(text_size(11., 16., cx)))
                                         .color(Color::Accent),
                                 ),
                         )
@@ -897,6 +924,8 @@ impl HorizonsView {
         let colors = theme.colors();
         let strings = i18n::t(cx);
 
+        let touch = is_touch(cx);
+        let meta_size = if touch { LabelSize::Small } else { LabelSize::XSmall };
         let task_id = task.id;
         let done = task.is_completed();
         let selected = self.detail_task == Some(task_id);
@@ -934,8 +963,8 @@ impl HorizonsView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
-                        .line_height(px(18.))
+                        .text_size(text_size(13., 16., cx))
+                        .line_height(text_size(18., 22., cx))
                         .text_color(if done {
                             colors.text_muted
                         } else {
@@ -960,8 +989,8 @@ impl HorizonsView {
             if let Some(range) = time_range {
                 meta_row = meta_row.child(
                     div()
-                        .text_size(px(10.5))
-                        .line_height(px(14.))
+                        .text_size(text_size(10.5, 13., cx))
+                        .line_height(text_size(14., 18., cx))
                         .text_color(colors.text_muted.opacity(0.8))
                         .child(range),
                 );
@@ -997,7 +1026,7 @@ impl HorizonsView {
                                 .size(IconSize::Custom(px(10.)))
                                 .color(Color::Custom(fg)),
                         )
-                        .child(Label::new(dl_label).size(LabelSize::XSmall).color(Color::Custom(fg))),
+                        .child(Label::new(dl_label).size(meta_size).color(Color::Custom(fg))),
                 );
             }
             if let Some((done_items, total_items)) = task.checklist {
@@ -1012,7 +1041,7 @@ impl HorizonsView {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(text_size(10.5, 13., cx))
                                 .text_color(colors.text_muted.opacity(0.8))
                                 .child(format!("{done_items}/{total_items}")),
                         ),
@@ -1024,11 +1053,11 @@ impl HorizonsView {
                     h_flex()
                         .items_center()
                         .gap(px(3.5))
-                        .max_w(px(100.))
+                        .max_w(px(if touch { 180. } else { 100. }))
                         .child(div().size(px(5.)).flex_none().rounded_full().bg(dot))
                         .child(
                             Label::new(board_name.clone())
-                                .size(LabelSize::XSmall)
+                                .size(meta_size)
                                 .color(colors.text_muted.opacity(0.75))
                                 .truncate(),
                         ),
@@ -1041,7 +1070,7 @@ impl HorizonsView {
                         .py(px(0.5))
                         .rounded(px(4.))
                         .bg(colors.element_hover.opacity(0.6))
-                        .child(Label::new(chip_text).size(LabelSize::XSmall).color(Color::Muted)),
+                        .child(Label::new(chip_text).size(meta_size).color(Color::Muted)),
                 );
             }
             content_col = content_col.child(meta_row);
@@ -1066,14 +1095,15 @@ impl HorizonsView {
                     .mt(px(4.))
                     .flex_wrap()
                     .gap(px(5.))
-                    .opacity(0.4)
+                    .opacity(if touch { 1. } else { 0.4 })
                     .group_hover(group.clone(), |s| s.opacity(1.))
                     .children(chips.into_iter().map(|(key, label, dest)| {
                         div()
                             .id(SharedString::from(format!("triage-{task_id}-{key}")))
-                            .debug_selector(move || format!("triage-{task_id}-{key}"))
-                            .px(px(7.))
+                            .test_id(move || format!("triage-{task_id}-{key}"))
+                            .px(px(if touch { 12. } else { 7. }))
                             .py(px(2.))
+                            .when(touch, |el| el.h(ui::adaptive::TOUCH_TARGET).flex().items_center())
                             .rounded(px(4.))
                             .bg(colors.panel_background)
                             .border_1()
@@ -1088,23 +1118,33 @@ impl HorizonsView {
                                 cx.stop_propagation();
                                 this.handle_drop_on_column(task_id, dest, cx);
                             }))
-                            .child(Label::new(label).size(LabelSize::XSmall).color(Color::Muted))
+                            .child(Label::new(label).size(meta_size).color(Color::Muted))
                     })),
             );
         }
 
         div()
             .id(SharedString::from(format!("horizons-task-{task_id}")))
-            .debug_selector(move || format!("horizons-task-{task_id}"))
+            .test_id(move || format!("horizons-task-{task_id}"))
             .group(group)
+            .relative()
             .w_full()
             .px(px(4.))
-            .py(px(4.5))
+            .py(px(if touch { 11. } else { 4.5 }))
             .rounded(px(6.))
             .flex()
             .items_start()
-            .gap(px(8.))
+            .gap(px(if touch { 12. } else { 8. }))
             .cursor_pointer()
+            .when(touch, |el| {
+                el.child(self.press_highlight(task_id)).on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_task_menu(task_id, cx);
+                    }),
+                )
+            })
             .when(selected, |el| el.bg(colors.ghost_element_selected))
             .when(!selected, |el| el.hover(|s| s.bg(colors.ghost_element_hover)))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
@@ -1117,7 +1157,7 @@ impl HorizonsView {
             .child(
                 div().pt(px(2.)).flex_none().child(
                     Checkbox::new(SharedString::from(format!("horizons-cb-{task_id}")))
-                        .size(px(14.5))
+                        .size(text_size(14.5, 20., cx))
                         .toggle_state(done)
                         .animate_completion(completion_mark::started(task_id, cx))
                         .in_progress(task.is_in_progress())
@@ -1132,6 +1172,9 @@ impl HorizonsView {
                 ),
             )
             .child(content_col)
+            .when(self.task_menu == Some(task_id), |el| {
+                el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_task_menu(task, today, cx)))
+            })
             .into_any_element()
     }
 
@@ -1149,7 +1192,7 @@ impl HorizonsView {
         {
             return h_flex()
                 .id(SharedString::from(format!("inline-add-active-{col_key}")))
-                .debug_selector({
+                .test_id({
                     let k = col_key.to_owned();
                     move || format!("inline-add-active-{k}")
                 })
@@ -1158,7 +1201,7 @@ impl HorizonsView {
                 .items_start()
                 .gap(px(8.))
                 .px(px(4.))
-                .py(px(4.5))
+                .py(px(if is_touch(cx) { 11. } else { 4.5 }))
                 .rounded(px(6.))
                 .bg(colors.surface_background.opacity(0.85))
                 .border_1()
@@ -1173,13 +1216,13 @@ impl HorizonsView {
                         .border_1()
                         .border_color(colors.checkbox_border.opacity(0.45)),
                 )
-                .child(div().flex_1().min_w_0().text_size(px(13.)).child(input.clone()))
+                .child(div().flex_1().min_w_0().text_size(text_size(13., 16., cx)).child(input.clone()))
                 .into_any_element();
         }
 
         h_flex()
             .id(SharedString::from(format!("inline-add-{col_key}")))
-            .debug_selector({
+            .test_id({
                 let k = col_key.to_owned();
                 move || format!("inline-add-{k}")
             })
@@ -1188,7 +1231,7 @@ impl HorizonsView {
             .items_center()
             .gap(px(8.))
             .px(px(4.))
-            .py(px(4.5))
+            .py(px(if is_touch(cx) { 11. } else { 4.5 }))
             .rounded(px(6.))
             .cursor(gpui::CursorStyle::IBeam)
             .hover(|s| s.bg(colors.ghost_element_hover.opacity(0.65)))
@@ -1205,8 +1248,8 @@ impl HorizonsView {
             )
             .child(
                 div()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_size(text_size(13., 16., cx))
+                    .line_height(text_size(18., 22., cx))
                     .text_color(colors.text_placeholder.opacity(0.85))
                     .child(strings.horizons_add_placeholder),
             )

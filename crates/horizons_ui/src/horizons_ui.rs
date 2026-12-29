@@ -5,6 +5,9 @@
 //! for past incomplete items, slide-over `TaskDetail`, and filters.
 
 mod column;
+mod compact;
+#[cfg(test)]
+mod compact_tests;
 mod drawer;
 mod mutations;
 mod prompts;
@@ -40,6 +43,7 @@ use ui::{
     PopoverAttachment, Tooltip,
 };
 
+use crate::compact::{ShownPeriod, is_touch};
 use crate::column::{ColumnSpec, ColumnTarget, HorizonSlot, day_title, format_day_subtitle};
 use crate::drawer::ActivePopover;
 pub(crate) use crate::mutations::UndoEntry;
@@ -102,6 +106,11 @@ pub struct HorizonsView {
     pub(crate) mode: HorizonsMode,
     pub(crate) period_offset: i32,
     column_pagers: HashMap<HorizonSlot, ColumnPager>,
+    pub(crate) compact: bool,
+    pub(crate) shown: ShownPeriod,
+    pub(crate) chips_scroll: ScrollHandle,
+    /// The task whose "move to" menu is open.
+    pub(crate) task_menu: Option<Id>,
 
     // Cached SQLite data (zero DB reads in `render()`).
     pub(crate) tasks: Vec<Task>,
@@ -236,6 +245,10 @@ impl HorizonsView {
                 .filter(|slot| !matches!(slot, HorizonSlot::Inbox | HorizonSlot::Life))
                 .map(|slot| (slot, ColumnPager { offset: 0, focus: cx.focus_handle() }))
                 .collect(),
+            compact: false,
+            shown: ShownPeriod::default(),
+            chips_scroll: ScrollHandle::new(),
+            task_menu: None,
             tasks: Vec::new(),
             lists: Vec::new(),
             list_meta: HashMap::new(),
@@ -291,6 +304,7 @@ impl HorizonsView {
             self.mode = HorizonsMode::Horizons;
             self.period_offset = 0;
             self.set_column_offset(slot, 0, cx);
+            self.shown = ShownPeriod { slot, offset: 0 };
             if self.collapsed_cols.remove(&slot) {
                 self.persist_collapsed_cols();
             }
@@ -343,6 +357,7 @@ impl HorizonsView {
                 }
             }
         }
+        self.remember_mode();
         cx.notify();
     }
 
@@ -428,6 +443,10 @@ impl HorizonsView {
     }
 
     pub fn dismiss_transient(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.task_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
         if self.active_popover.take().is_some() {
             if self.detail_task.is_none() && !self.focus_handle.contains_focused(window, cx) {
                 window.focus(&self.focus_handle, cx);
@@ -595,6 +614,22 @@ impl HorizonsView {
 
     fn inbox_label(&self, strings: &Strings) -> &'static str {
         if self.has_active_filters() { strings.group_no_date } else { strings.inbox }
+    }
+
+    fn build_inbox_column(&self, target: ColumnTarget, slot: Option<HorizonSlot>, strings: &Strings) -> ColumnSpec<'_> {
+        ColumnSpec {
+            target,
+            slot,
+            title: self.inbox_label(strings).to_owned(),
+            subtitle: None,
+            is_current: false,
+            tasks: self.inbox_tasks(),
+            rollover: Vec::new(),
+            dated_in_week: Vec::new(),
+            empty_hint: None,
+            show_triage_chips: false,
+            show_board_badge: false,
+        }
     }
 
     fn build_day_column(
@@ -821,7 +856,7 @@ impl HorizonsView {
             .child(
                 div()
                     .relative()
-                    .debug_selector(move || id.to_owned())
+                    .test_id(move || id.to_owned())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         IconButton::new(id, icon)
@@ -874,13 +909,14 @@ impl HorizonsView {
             ("decades", strings.horizons_decades, HorizonsMode::Decades),
         ];
 
-        let tab_bar = h_flex().items_center().gap(px(2.)).children(tabs.into_iter().map(
+        let touch = is_touch(cx);
+        let tab_bar = h_flex().items_center().gap(px(2.)).when(touch, |el| el.flex_none()).children(tabs.into_iter().map(
             |(key, label, mode)| {
                 let active = self.mode == mode;
                 div()
                     .id(SharedString::from(format!("horizons-tab-{key}")))
-                    .debug_selector(move || format!("horizons-tab-{key}"))
-                    .h(px(26.))
+                    .test_id(move || format!("horizons-tab-{key}"))
+                    .h(touch_size(px(26.), cx))
                     .px(px(9.))
                     .rounded(px(6.))
                     .border_1()
@@ -918,7 +954,7 @@ impl HorizonsView {
             h_flex()
                 .items_center()
                 .gap(px(8.))
-                .when_some(range_hint, |el, hint| {
+                .when_some(range_hint.filter(|_| !touch), |el, hint| {
                     el.child(Label::new(hint).size(LabelSize::XSmall).color(Color::Muted))
                 })
                 .child(
@@ -930,7 +966,7 @@ impl HorizonsView {
                         .overflow_hidden()
                         .child(
                             div()
-                                .debug_selector(|| "horizons-pager-prev".to_owned())
+                                .test_id(|| "horizons-pager-prev".to_owned())
                                 .child(
                                     IconButton::new("horizons-pager-prev", IconName::ChevronLeft)
                                         .size(px(24.))
@@ -945,8 +981,8 @@ impl HorizonsView {
                         .child(
                             div()
                                 .id("horizons-pager-today")
-                                .debug_selector(|| "horizons-pager-today".to_owned())
-                                .h(px(24.))
+                                .test_id(|| "horizons-pager-today".to_owned())
+                                .h(touch_size(px(24.), cx))
                                 .px(px(9.))
                                 .flex()
                                 .items_center()
@@ -967,7 +1003,7 @@ impl HorizonsView {
                         .child(div().w(px(1.)).h(px(14.)).bg(colors.border_variant))
                         .child(
                             div()
-                                .debug_selector(|| "horizons-pager-next".to_owned())
+                                .test_id(|| "horizons-pager-next".to_owned())
                                 .child(
                                     IconButton::new("horizons-pager-next", IconName::ChevronRight)
                                         .size(px(24.))
@@ -983,7 +1019,7 @@ impl HorizonsView {
 
         h_flex()
             .id("horizons-top-strip")
-            .debug_selector(|| "horizons-top-strip".to_owned())
+            .test_id(|| "horizons-top-strip".to_owned())
             .w_full()
             .flex_none()
             .pt(layout::title_bar_height(window, cx) + px(8.))
@@ -993,12 +1029,20 @@ impl HorizonsView {
             .border_color(colors.border_variant.opacity(0.6))
             .items_center()
             .gap(px(10.))
-            .child(tab_bar)
+            .map(|el| {
+                if touch {
+                    // Every scale stays within reach where a translation is too long for the window.
+                    el.child(div().id("horizons-tabs").min_w_0().overflow_x_scroll().child(tab_bar))
+                } else {
+                    el.child(tab_bar)
+                }
+            })
             .child(desktop_common::window_chrome::macos_window_drag_area(
                 div().id("horizons-header-drag").flex_1().min_w_0().h(px(28.)),
             ))
             .child(
                 h_flex()
+                    .when(touch, |el| el.flex_none())
                     .items_center()
                     .gap(px(6.))
                     .children(stepper)
@@ -1032,7 +1076,7 @@ impl HorizonsView {
             .child(
                 div()
                     .id("horizons-columns-scroll")
-                    .debug_selector(|| "horizons-columns-scroll".to_owned())
+                    .test_id(|| "horizons-columns-scroll".to_owned())
                     .size_full()
                     .flex()
                     .flex_row()
@@ -1091,19 +1135,9 @@ impl HorizonsView {
                         cols.push(self.render_collapsed_strip(slot, count, today, is_last, cx));
                     } else {
                         let spec = match self.column_target(slot, today) {
-                            target @ (ColumnTarget::Inbox | ColumnTarget::Unscheduled) => ColumnSpec {
-                                target,
-                                slot: Some(slot),
-                                title: self.inbox_label(strings).to_owned(),
-                                subtitle: None,
-                                is_current: false,
-                                tasks: self.inbox_tasks(),
-                                rollover: Vec::new(),
-                                dated_in_week: Vec::new(),
-                                empty_hint: None,
-                                show_triage_chips: false,
-                                show_board_badge: false,
-                            },
+                            target @ (ColumnTarget::Inbox | ColumnTarget::Unscheduled) => {
+                                self.build_inbox_column(target, Some(slot), strings)
+                            }
                             ColumnTarget::Day(day) => self.build_day_column(day, today, Some(slot), strings),
                             ColumnTarget::Horizon(horizon) => self.build_horizon_column(
                                 horizon,
@@ -1120,17 +1154,9 @@ impl HorizonsView {
             }
             HorizonsMode::Inbox => {
                 let spec = ColumnSpec {
-                    target: self.column_target(HorizonSlot::Inbox, today),
-                    slot: None,
-                    title: self.inbox_label(strings).to_owned(),
-                    subtitle: None,
-                    is_current: false,
-                    tasks: self.inbox_tasks(),
-                    rollover: Vec::new(),
-                    dated_in_week: Vec::new(),
                     empty_hint: Some(if self.has_active_filters() { strings.no_tasks } else { strings.horizons_empty_inbox }),
                     show_triage_chips: true,
-                    show_board_badge: false,
+                    ..self.build_inbox_column(self.column_target(HorizonSlot::Inbox, today), None, strings)
                 };
                 div()
                     .flex_1()
@@ -1178,6 +1204,7 @@ impl HorizonsView {
 
 impl Render for HorizonsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fit(window);
         let colors = cx.theme().colors();
         let today = Self::today();
         if let Some((_, start)) = self.landed {
@@ -1190,7 +1217,7 @@ impl Render for HorizonsView {
 
         div()
             .id("horizons-view")
-            .debug_selector(|| "horizons-view".to_owned())
+            .test_id(|| "horizons-view".to_owned())
             .key_context("Horizons")
             .track_focus(&self.focus_handle)
             .relative()
@@ -1257,23 +1284,26 @@ impl Render for HorizonsView {
                 }
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                let popover_closed = this.active_popover.take().is_some();
+                let popover_closed = this.active_popover.take().is_some() || this.task_menu.take().is_some();
                 let inline_closed = this.inline_add.take().is_some();
                 window.focus(&this.focus_handle, cx);
                 if popover_closed || inline_closed {
                     cx.notify();
                 }
             }))
-            .child(self.render_top_strip(today, window, cx))
+            .when(!self.compact, |el| el.child(self.render_top_strip(today, window, cx)))
             .when_some(self.load_error.as_deref(), |el, error| {
                 el.child(desktop_common::task_snapshot::retry_banner(error, Self::reload, cx))
             })
-            .child(self.render_main_canvas(today, window, cx))
-            .when(self.show_prompt, |el| {
-                el.child(self.render_reflection_prompt(cx))
-            })
-            .when_some(self.detail_task, |el, task_id| {
-                el.child(self.render_drawer(task_id, today, window, cx))
+            .map(|el| {
+                if self.compact {
+                    return el.child(div().flex_1().min_h_0().w_full().child(self.render_compact(today, window, cx)));
+                }
+                el.child(self.render_main_canvas(today, window, cx))
+                    .when(self.show_prompt, |el| el.child(self.render_reflection_prompt(cx)))
+                    .when_some(self.detail_task, |el, task_id| {
+                        el.child(self.render_drawer(task_id, today, window, cx))
+                    })
             })
     }
 }

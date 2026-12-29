@@ -12,6 +12,7 @@ use fern_i18n as i18n;
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window, px};
 use task_ui::task_detail::{TaskTextEdited, TaskTextField};
 
+use crate::compact::is_touch;
 use crate::column::{ColumnTarget, HorizonSlot};
 use crate::{HorizonsMode, HorizonsView};
 
@@ -75,6 +76,7 @@ impl HorizonsView {
         if self.mode != mode {
             self.mode = mode;
             self.period_offset = 0;
+            self.remember_mode();
             self.inline_add = None;
             self.active_popover = None;
             self.h_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -234,6 +236,9 @@ impl HorizonsView {
             }),
         ];
         window.focus(&input.focus_handle(cx), cx);
+        if is_touch(cx) {
+            desktop_common::touch_keyboard::request(window, cx);
+        }
         self.inline_add = Some((target, input, subs));
         self.active_popover = None;
         cx.notify();
