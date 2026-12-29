@@ -134,7 +134,7 @@ impl Sync {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(RECEIVE_EVERY).await;
-                if this.update(cx, |this, cx| this.sync_now(cx)).is_err() {
+                if this.update(cx, |this, cx| this.receive(cx)).is_err() {
                     return;
                 }
             }
@@ -173,6 +173,14 @@ impl Sync {
             })
             .ok();
         }));
+    }
+
+    /// Skips its turn while a sync runs. Following one that takes until its timeout with another
+    /// would never leave time to say that the server doesn't answer.
+    fn receive(&mut self, cx: &mut Context<Self>) {
+        if self.exchange.is_none() {
+            self.sync_now(cx);
+        }
     }
 
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {

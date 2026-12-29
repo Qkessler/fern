@@ -27,18 +27,19 @@ export async function run({ fern, server }) {
   await answerWith((response) => response.writeHead(200, { "content-type": "application/json" }).end(Buffer.alloc(TOO_LARGE_BYTES, " ")));
   // The app asks for ever fewer rows before it gives up.
   await failure(/too large/, SHRINKING_MS);
+  await answerWith((response) => response.destroy());
+  await failure(/Offline/);
   await answerWith((response) => response.writeHead(200).end("<!doctype html>"));
   await failure(/not valid JSON/);
   await answerWith((response) => response.writeHead(503).end('{"error":"database locked"}'));
   await failure(/database locked/);
   await answerWith((response) => response.writeHead(426).end('{"server_protocol":9,"min_protocol":8}'));
   await failure(/IncompatibleProtocol/);
-  await answerWith((response) => response.destroy());
-  await failure(/Offline/);
 
-  await answerWith(() => {});
-  await fern.waitUntil("the request to start", async () => (await fern.status()).sync === "running");
-  const started = Date.now();
+  // The last problem stays until a sync succeeds, so this one has to differ from it.
+  let started;
+  await answerWith(() => { started ??= Date.now(); });
+  await fern.waitUntil("the request to start", () => started);
   await failure(/Offline/, REQUEST_TIMEOUT_MS + 10_000);
   assert.ok(Date.now() - started > REQUEST_TIMEOUT_MS - 5_000, "it waited for the timeout");
 

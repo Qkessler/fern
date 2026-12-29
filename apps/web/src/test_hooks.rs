@@ -29,12 +29,13 @@ pub fn install(store: Rc<Store>, sync: Entity<Sync>, app: AsyncApp, locale: Loca
 }
 
 fn status(sync: &Sync, cx: &App) -> Value {
-    let (name, problem) = match sync.state() {
-        SyncState::Off => ("off", None),
-        SyncState::Running => ("running", None),
-        SyncState::Done(_) => ("done", None),
-        SyncState::Failed(problem) => ("failed", Some(format!("{problem:?}"))),
+    let name = match sync.state() {
+        SyncState::Off => "off",
+        SyncState::Running => "running",
+        SyncState::Done(_) => "done",
+        SyncState::Failed(_) => "failed",
     };
+    let problem = sync.problem().map(|problem| format!("{problem:?}"));
     let saved = cx.global::<Progress>().is_saved();
     json!({ "sync": name, "problem": problem, "saved": saved, "unsent": sync.has_unsent_changes() })
 }

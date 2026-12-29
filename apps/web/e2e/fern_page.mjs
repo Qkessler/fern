@@ -76,6 +76,7 @@ export class FernPage {
     }, SYNC_MS);
   }
 
+  /** What the last finished sync failed with. It stays while the app tries again. */
   waitForProblem(problem) {
     return this.waitUntil(`sync to fail with ${problem}`, async () => (await this.status()).problem === problem, SYNC_MS);
   }
