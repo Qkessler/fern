@@ -567,6 +567,8 @@ fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
+// On Windows Fern takes fingers from the window's own messages, so these events don't count as touch.
+#[cfg(not(windows))]
 fn touch(steps: &[(gpui::TouchPhase, gpui::Point<Pixels>)], cx: &mut gpui::VisualTestContext) {
     for (phase, position) in steps {
         cx.update(|window, cx| {
@@ -578,17 +580,20 @@ fn touch(steps: &[(gpui::TouchPhase, gpui::Point<Pixels>)], cx: &mut gpui::Visua
     }
 }
 
+#[cfg(not(windows))]
 fn tap(id: &'static str, cx: &mut gpui::VisualTestContext) {
     let center = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't shown")).center();
     touch(&[(gpui::TouchPhase::Started, center), (gpui::TouchPhase::Ended, center)], cx);
 }
 
+#[cfg(not(windows))]
 fn swipe_back(cx: &mut gpui::VisualTestContext) {
     use gpui::TouchPhase::*;
     let steps = [(Started, 6.), (Moved, 40.), (Moved, 120.), (Ended, 120.)];
     touch(&steps.map(|(phase, x)| (phase, gpui::point(px(x), px(420.)))), cx);
 }
 
+#[cfg(not(windows))]
 #[gpui::test]
 fn a_swipe_from_the_edge_closes_what_is_open_then_goes_back(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
@@ -604,6 +609,7 @@ fn a_swipe_from_the_edge_closes_what_is_open_then_goes_back(cx: &mut gpui::TestA
     assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Tasks);
 }
 
+#[cfg(not(windows))]
 #[gpui::test]
 fn going_back_leads_from_a_section_without_a_tab_to_more(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
@@ -618,6 +624,7 @@ fn going_back_leads_from_a_section_without_a_tab_to_more(cx: &mut gpui::TestAppC
     assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Matrix);
 }
 
+#[cfg(not(windows))]
 #[gpui::test]
 fn going_back_from_more_leaves_the_task_under_it_open_and_keys_working(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
