@@ -266,7 +266,7 @@ impl TodoView {
         self.panes.show(Pane::Tasks);
         self.panes.add_sheet = true;
         window.focus(&self.quick_add.input.focus_handle(cx), cx);
-        window.request_virtual_keyboard();
+        desktop_common::touch_keyboard::request(window, cx);
         cx.notify();
     }
 
@@ -276,7 +276,7 @@ impl TodoView {
             return false;
         }
         window.focus(&self.list_focus, cx);
-        window.dismiss_virtual_keyboard();
+        desktop_common::touch_keyboard::dismiss(window, cx);
         cx.notify();
         true
     }

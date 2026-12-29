@@ -2,7 +2,23 @@
 //! and GPUI's `request_virtual_keyboard` does nothing there, so a text input asks for it here
 //! when it is tapped with a finger or a pen. Elsewhere these calls do nothing.
 
-use gpui::{FocusHandle, Window};
+use gpui::{App, FocusHandle, Window};
+
+use crate::text_input::native_field;
+
+/// Asks for the on-screen keyboard for the focused input. A real field brings its own.
+pub fn request(window: &Window, cx: &App) {
+    if !native_field::enabled(cx) {
+        window.request_virtual_keyboard();
+    }
+}
+
+/// Closes the on-screen keyboard. A real field does so by itself once its input loses the focus.
+pub fn dismiss(window: &Window, cx: &App) {
+    if !native_field::enabled(cx) {
+        window.dismiss_virtual_keyboard();
+    }
+}
 
 /// Opens the touch keyboard for the input `focus` if the current mouse press came from a
 /// touch screen or a pen. Returns whether the input now owns the keyboard.

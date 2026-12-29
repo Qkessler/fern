@@ -319,8 +319,12 @@ impl PlacedImage {
 }
 
 impl TextInput {
+    fn shows_source(&self) -> bool {
+        self.source_mode || self.in_native_field.is_some()
+    }
+
     pub(super) fn projects_markdown(&self) -> bool {
-        !self.source_mode && (self.live_markdown || !self.note_images.is_empty())
+        !self.shows_source() && (self.live_markdown || !self.note_images.is_empty())
     }
 
     pub(super) fn activate_image(
@@ -350,7 +354,7 @@ impl TextInput {
     /// Resolve from current source, not a prior frame. Adjacent keypresses can
     /// arrive before layout catches up.
     pub(super) fn image_line(&self, at: usize) -> Option<Range<usize>> {
-        if self.source_mode || self.note_images.is_empty() {
+        if self.shows_source() || self.note_images.is_empty() {
             return None;
         }
         let start = self.content[..at].rfind('\n').map_or(0, |n| n + 1);
@@ -373,7 +377,7 @@ impl TextInput {
         range: &Range<usize>,
         text: &str,
     ) -> (&'static str, &'static str) {
-        if self.note_images.is_empty() || self.source_mode {
+        if self.note_images.is_empty() || self.shows_source() {
             return ("", "");
         }
         let before = &self.content[..range.start];

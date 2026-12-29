@@ -22,6 +22,8 @@ mod sync;
 mod sync_state;
 #[cfg(all(target_arch = "wasm32", feature = "test-hooks"))]
 mod test_hooks;
+#[cfg(target_arch = "wasm32")]
+mod text_fields;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {

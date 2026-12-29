@@ -85,8 +85,19 @@ export class FernPage {
 
   async fill(id, text) {
     await this.tap(id);
+    if (this.touch) await this.waitUntil(`the keyboard to be in "${id}"`, () => this.isTypingIn(id));
     await this.press("ControlOrMeta+a");
     await (text ? this.type(text) : this.press("Delete"));
+  }
+
+  async isTypingIn(id) {
+    const { visible } = await this.element(id);
+    const field = await this.page.evaluate(() => {
+      const active = document.activeElement;
+      return active.classList.contains("text-field") && active.getBoundingClientRect().toJSON();
+    });
+    const middle = field && field.y + field.height / 2;
+    return field && middle >= visible.y && middle < visible.y + visible.height;
   }
 
   /** Fills in the connection form and sends it. */

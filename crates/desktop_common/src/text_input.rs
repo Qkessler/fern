@@ -22,6 +22,7 @@ mod element;
 mod inline_image;
 pub use inline_image::{ImageActivated, ImageAnchor, NoteImage};
 mod markdown;
+pub mod native_field;
 use element::{TextElement, TextLayout};
 #[cfg(test)]
 use element::{CARET_WIDTH, masked_text};
@@ -198,6 +199,8 @@ pub struct TextInput {
     keyboard_blur: Option<Subscription>,
     undo_stack: Vec<(SharedString, Range<usize>)>,
     redo_stack: Vec<(SharedString, Range<usize>)>,
+    /// Set while the platform's own field over this one has the keyboard and draws the text.
+    in_native_field: Option<native_field::Active>,
 }
 
 impl TextInput {
@@ -234,6 +237,7 @@ impl TextInput {
             keyboard_blur: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            in_native_field: None,
         }
     }
 
@@ -283,6 +287,9 @@ impl TextInput {
     pub fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
         self.is_selecting = false;
+        if native_field::enabled(cx) {
+            return;
+        }
         // A browser shows what the clipboard holds only once the user has chosen to paste.
         let can_paste = !self.read_only
             && (cfg!(target_arch = "wasm32")
@@ -405,7 +412,7 @@ impl TextInput {
     /// A click on a static task preview must use the newly mounted editor's
     /// coordinates, even if a previous layout exists at another scroll position.
     pub fn focus_markdown_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.projects_markdown() {
+        if self.projects_markdown() || native_field::enabled(cx) {
             self.last_layout = None;
             self.pending_click = Some(position);
             cx.notify();
@@ -568,29 +575,35 @@ impl TextInput {
             return;
         }
         if self.mode == Mode::MultiLine {
-            if self.selected_range.is_empty() && self.marked_range.is_none() {
-                let cursor = self.selected_range.end;
-                let line_start = self.content[..cursor].rfind('\n').map_or(0, |i| i + 1);
-                let line_end = self.content[cursor..].find('\n').map_or(self.content.len(), |i| cursor + i);
-                let before_cursor = &self.content[line_start..cursor];
-                let after_cursor = &self.content[cursor..line_end];
-                match markdown_list_continuation(before_cursor) {
-                    Some(ListEnter::Continue(prefix)) => {
-                        self.replace_text_in_range(None, &format!("\n{prefix}"), window, cx);
-                        return;
-                    }
-                    Some(ListEnter::ClearLine) if after_cursor.trim().is_empty() => {
-                        self.selected_range = line_start..line_end;
-                        self.replace_text_in_range(None, "", window, cx);
-                        return;
-                    }
-                    Some(ListEnter::ClearLine) | None => {}
+            match self.list_continuation() {
+                Some((_, ListEnter::Continue(prefix))) => {
+                    self.replace_text_in_range(None, &format!("\n{prefix}"), window, cx);
+                    return;
                 }
+                Some((line, ListEnter::ClearLine)) => {
+                    self.selected_range = line;
+                    self.replace_text_in_range(None, "", window, cx);
+                    return;
+                }
+                None => {}
             }
             self.replace_text_in_range(None, "\n", window, cx);
         } else {
             cx.emit(Submitted(self.text().to_owned()));
         }
+    }
+
+    /// What Enter does at the caret when its line, returned with it, is a list item or a quote.
+    fn list_continuation(&self) -> Option<(Range<usize>, ListEnter)> {
+        if !self.selected_range.is_empty() || self.marked_range.is_some() {
+            return None;
+        }
+        let cursor = self.selected_range.end;
+        let line_start = self.content[..cursor].rfind('\n').map_or(0, |newline| newline + 1);
+        let line_end = self.content[cursor..].find('\n').map_or(self.content.len(), |newline| cursor + newline);
+        let continuation = markdown_list_continuation(&self.content[line_start..cursor])?;
+        let clears_text = matches!(continuation, ListEnter::ClearLine) && !self.content[cursor..line_end].trim().is_empty();
+        (!clears_text).then_some((line_start..line_end, continuation))
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -819,7 +832,7 @@ impl TextInput {
     /// Requests the platform/touch virtual keyboard when an input is opened by a tap rather than
     /// directly receiving `on_mouse_down` (for example, inline title editing).
     pub fn open_touch_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
+        if self.read_only || native_field::enabled(cx) {
             return;
         }
         window.request_virtual_keyboard();
@@ -844,7 +857,6 @@ impl TextInput {
         if self.activate_image(event.position, false, cx) {
             return;
         }
-        window.focus(&self.focus_handle, cx);
         let offset = self.index_for_mouse_position(event.position);
         if self.live_markdown && !self.read_only && event.click_count == 1
             && event.modifiers == gpui::Modifiers::default()
@@ -854,7 +866,18 @@ impl TextInput {
             if checked {
                 crate::sound::play_complete(cx);
             }
+            if !native_field::enabled(cx) {
+                window.focus(&self.focus_handle, cx);
+            }
             self.edit(updated, self.selection(), window, cx);
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
+        if native_field::enabled(cx) {
+            // The real field places its own caret, unless this one shows something else.
+            if self.projects_markdown() {
+                self.move_to(offset, window, cx);
+            }
             return;
         }
 
@@ -904,7 +927,7 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if self.activate_image(event.position, true, cx) {
+        if self.activate_image(event.position, true, cx) || native_field::enabled(cx) {
             return;
         }
         if self.selected_range.is_empty() && self.last_layout.is_some() {
@@ -957,6 +980,12 @@ impl TextInput {
         .detach();
     }
 
+    /// `text` with the line breaks this input takes.
+    fn normalized(&self, text: &str) -> String {
+        let text = normalize_line_endings(text);
+        if self.mode == Mode::MultiLine { text } else { text.replace('\n', " ") }
+    }
+
     fn paste_item(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
         let Some(payload) = clipboard_paste_payload(item, self.intercept_image_paste) else {
             return;
@@ -976,11 +1005,7 @@ impl TextInput {
                         return;
                     }
                 }
-                let text = if self.mode == Mode::MultiLine {
-                    normalized
-                } else {
-                    normalized.replace('\n', " ")
-                };
+                let text = self.normalized(&normalized);
                 self.replace_text_in_range(None, &text, window, cx);
             }
             PastePayload::Image(image) => {

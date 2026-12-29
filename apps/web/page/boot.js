@@ -1,5 +1,6 @@
 import init from "./fern_web.js";
 import "./audio.js";
+import { start as startTextFields } from "./native_fields.js";
 import { pageText } from "./page_text.js";
 import { becomeOnlyTab } from "./single_tab.js";
 import { load } from "./storage.js";
@@ -51,6 +52,7 @@ window.__fernPage = {
   signIn() {
     location.reload();
   },
+  startTextFields,
   hasTouch: () => matchMedia("(pointer: coarse)").matches,
 };
 

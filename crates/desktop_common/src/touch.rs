@@ -30,6 +30,7 @@ pub fn active(cx: &App) -> bool {
 /// Keeps `ui::InputMode` current. Put it in a window's root element.
 #[cfg(not(windows))]
 pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
+    crate::text_input::native_field::begin_frame(window, cx);
     ui::adaptive::track_input(window, cx)
 }
 

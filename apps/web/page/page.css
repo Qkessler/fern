@@ -24,6 +24,54 @@ body {
   color: var(--text);
 }
 
+/* Over a text box that Fern draws. Until it has the keyboard only Fern's text shows. */
+.text-field {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: none;
+  color: transparent;
+  caret-color: transparent;
+  transform-origin: 0 0;
+  touch-action: none;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  text-align: left;
+}
+
+input.text-field {
+  white-space: pre;
+}
+
+.text-field::placeholder {
+  color: transparent;
+  opacity: 1;
+}
+
+.text-field:focus {
+  color: var(--text);
+  caret-color: var(--caret);
+}
+
+.text-field.partly-covered:focus,
+.text-field.partly-covered:focus::placeholder {
+  color: transparent;
+}
+
+.text-field:focus:not(.partly-covered)::placeholder {
+  color: var(--placeholder);
+}
+
 #boot,
 #notice {
   position: fixed;

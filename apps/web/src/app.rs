@@ -13,7 +13,7 @@ use gpui::{App, AppContext as _, WindowOptions};
 use crate::shell::WebShell;
 use crate::storage::Progress;
 use crate::sync::Sync;
-use crate::{page, storage};
+use crate::{page, storage, text_fields};
 
 pub fn run() {
     page::report_panics();
@@ -47,6 +47,7 @@ fn open(cx: &mut App) -> Result<()> {
     init_globals(&store, cx)?;
     if page::has_touch() {
         ui::InputMode::Touch.set(cx);
+        text_fields::install(cx);
     }
     storage::keep_saved(store.clone(), progress, commits_to_save, cx);
     let sync = cx.new(|cx| Sync::new(store.clone(), commits_to_send, cx));

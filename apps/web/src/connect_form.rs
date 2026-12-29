@@ -65,7 +65,7 @@ impl ConnectForm {
                 this.connecting = None;
                 match answer {
                     Ok(()) => {
-                        window.dismiss_virtual_keyboard();
+                        desktop_common::touch_keyboard::dismiss(window, cx);
                         cx.emit(Closed);
                     }
                     Err(problem) => this.problem = Some(problem),

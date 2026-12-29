@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, ElementId, ElementInputHandler, Entity,
-    GlobalElementId, LayoutId, PaintQuad, Pixels, Point, SharedString, Style, TextRun,
+    GlobalElementId, HitboxBehavior, LayoutId, PaintQuad, Pixels, Point, SharedString, Style, TextRun,
     UnderlineStyle, Window, WrappedLine, fill, point, prelude::*, px, relative, size,
 };
 use theme::ActiveTheme;
 
+use super::native_field::{self, FieldStyle, NativeField, PaintedField};
 use super::{TextInput, markdown::MarkdownLayout};
 
 pub(super) const CARET_WIDTH: Pixels = px(2.);
@@ -35,6 +36,10 @@ pub(super) struct Paragraph {
 impl TextLayout {
     pub(super) fn origin(&self) -> Point<Pixels> {
         self.bounds.origin - point(self.scroll_left, self.scroll_top)
+    }
+
+    fn scrolls_sideways(&self) -> bool {
+        self.paragraphs.iter().any(|paragraph| paragraph.line.width() > text_width(self.bounds.size.width))
     }
 
     /// The caret position for a byte offset in unscrolled text coordinates.
@@ -104,6 +109,7 @@ pub(super) struct PrepaintState {
     highlights: Vec<PaintQuad>,
     /// Vertical offset aligning single-line input text with `LabelText`.
     text_y_offset: Pixels,
+    native_field: Option<PaintedField>,
 }
 
 fn text_width(width: Pixels) -> Pixels {
@@ -254,6 +260,39 @@ impl PreparedText {
 }
 
 impl TextElement {
+    fn native_field(
+        &self, layout: &TextLayout, placeholder: SharedString, text_y_offset: Pixels, window: &Window, cx: &App,
+    ) -> NativeField {
+        let input = self.input.read(cx);
+        let colors = cx.theme().colors();
+        let style = window.text_style();
+        let bounds = Bounds::new(
+            layout.bounds.origin + point(px(0.), text_y_offset),
+            size(text_width(layout.bounds.size.width), layout.bounds.size.height),
+        );
+        NativeField {
+            id: self.input.entity_id().as_u64(),
+            kind: input.field_kind(),
+            bounds,
+            visible: bounds.intersect(&window.content_mask().bounds),
+            style: FieldStyle {
+                font_size: style.font_size.to_pixels(window.rem_size()),
+                font_family: style.font_family,
+                font_weight: style.font_weight,
+                line_height: layout.line_height,
+                text: input.text_color.unwrap_or(style.color),
+                placeholder: input.placeholder_color.unwrap_or(colors.text_placeholder),
+                caret: input.caret_color.unwrap_or(colors.accent),
+            },
+            placeholder,
+            read_only: input.read_only,
+            focused: input.focus_handle.is_focused(window),
+            looks_native: layout.markdown.is_none(),
+            partly_covered: false,
+            write: None,
+        }
+    }
+
     /// Keeps what a finger types in sight, also when the keyboard rises over it.
     fn reveal_caret(&self, caret: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let input = self.input.read(cx);
@@ -293,6 +332,7 @@ impl Element for TextElement {
         style.min_size.width = px(0.).into();
         let line_height = window.line_height();
         let input = self.input.read(cx);
+        let native_height = input.in_native_field.and_then(|active| active.text_height).unwrap_or_default();
         if !input.mode.wraps() {
             style.size.height = line_height.into();
             return (window.request_layout(style, [], cx), None);
@@ -324,7 +364,8 @@ impl Element for TextElement {
                         .map_or_else(|| line.size(line_height).height, |size| size.height.max(line_height))
                 })
                 .fold(px(0.), |a, b| a + b)
-                .max(line_height);
+                .max(line_height)
+                .max(native_height);
             size(width.unwrap_or_default(), max_height.map_or(height, |limit| height.min(limit)))
         });
         (layout_id, Some(display))
@@ -340,6 +381,8 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let theme = cx.theme().clone();
+        let native = native_field::enabled(cx);
+        let hitbox = native.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         let input = self.input.read(cx);
         let line_height = window.line_height();
         let mut display = request_layout.take().unwrap_or_else(|| prepare(input, window, cx));
@@ -386,6 +429,7 @@ impl Element for TextElement {
             is_placeholder,
             markdown: display.markdown,
         };
+        let placeholder = if is_placeholder { display.text.clone() } else { input.placeholder.clone() };
         let pending_offset = input.pending_click.map(|position| {
             if position.y < layout.bounds.top() {
                 0
@@ -423,7 +467,10 @@ impl Element for TextElement {
                 .map(|paragraph| paragraph.line.width())
                 .fold(px(0.), Pixels::max);
             let max_scroll = (content_width - viewport_width).max(px(0.));
+            // A real field goes back to its start when it loses the keyboard.
+            let starts_over = native && !input.focus_handle.is_focused(window);
             layout.scroll_left = input.last_layout.as_ref()
+                .filter(|_| !starts_over)
                 .map_or(px(0.), |layout| layout.scroll_left)
                 .min(max_scroll);
             if input.focus_handle.is_focused(window) || input.is_selecting {
@@ -449,7 +496,7 @@ impl Element for TextElement {
         let mut selection = Vec::new();
         let mut cursor = None;
         if selected_range.is_empty() {
-            if !input.read_only {
+            if !input.read_only && !native {
                 let position = layout.position_for_offset(input.display_offset(input.cursor_offset()));
                 cursor = Some(fill(
                     Bounds::new(origin + position, size(CARET_WIDTH, line_height)),
@@ -484,7 +531,8 @@ impl Element for TextElement {
         }
 
         // A rounded tint under each highlighted range on one line, as the original shows them.
-        let highlights = if is_placeholder {
+        let scrolls_natively = input.in_native_field.is_some() && layout.scrolls_sideways();
+        let highlights = if is_placeholder || scrolls_natively {
             Vec::new()
         } else {
             input
@@ -513,7 +561,13 @@ impl Element for TextElement {
         let caret = Bounds::new(origin + layout.position_for_offset(caret), size(CARET_WIDTH, line_height));
         self.reveal_caret(caret, window, cx);
 
-        PrepaintState { layout: Some(layout), cursor, selection, highlights, text_y_offset, paint_backgrounds }
+        let native_field = hitbox.map(|hitbox| {
+            let field = self.native_field(&layout, placeholder, text_y_offset, window, cx);
+            PaintedField { input: self.input.clone(), hitbox, field }
+        });
+        PrepaintState {
+            layout: Some(layout), cursor, selection, highlights, text_y_offset, paint_backgrounds, native_field,
+        }
     }
 
     fn paint(
@@ -527,11 +581,15 @@ impl Element for TextElement {
         cx: &mut App,
     ) {
         let focus_handle = self.input.read(cx).focus_handle.clone();
-        window.handle_input(
-            &focus_handle,
-            ElementInputHandler::new(bounds, self.input.clone()),
-            cx,
-        );
+        if let Some(field) = prepaint.native_field.take() {
+            native_field::paint(field, cx);
+        } else {
+            window.handle_input(
+                &focus_handle,
+                ElementInputHandler::new(bounds, self.input.clone()),
+                cx,
+            );
+        }
         let Some(layout) = prepaint.layout.take() else { return };
         // WrappedLine's bounds control alignment, not clipping. Keep every text layer
         // inside the field, independently of whether its parent also clips overflow.
@@ -546,6 +604,9 @@ impl Element for TextElement {
             }
             for quad in prepaint.highlights.drain(..) {
                 window.paint_quad(quad);
+            }
+            if self.input.read(cx).in_native_field.is_some() {
+                return;
             }
             for quad in prepaint.selection.drain(..) {
                 window.paint_quad(quad);
