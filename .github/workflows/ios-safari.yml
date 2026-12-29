@@ -1,0 +1,111 @@
+name: iOS Safari
+on:
+  push:
+    branches: [web/1f-ios-lab]
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: baseline, ref: 274a66d1217630595a3ee266f4f48bdd1c9bd9d9 }
+          - { name: fix, ref: '' }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref || github.sha }}
+      - id: dist
+        uses: actions/cache@v4
+        with:
+          path: target/ios-dist
+          key: ios-dist-v2-${{ hashFiles('crates/**', 'apps/web/src/**', 'apps/web/page/**', 'assets/**', 'Cargo.lock', 'script/web-build') }}
+      - if: steps.dist.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
+      - if: steps.dist.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ios-web
+      - if: steps.dist.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+          script/web-deps
+          script/web-build --test-hooks --out target/ios-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-dist-${{ matrix.name }}
+          if-no-files-found: error
+          path: target/ios-dist
+  simulator:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ios-dist-*
+          path: target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Boot an iPhone
+        run: |
+          device="$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0));
+            const runtimes = Object.keys(devices).filter((name) => name.includes(".iOS-") && devices[name].length)
+              .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+            const phones = devices[runtimes.at(-1)].filter(({ name }) => /^iPhone \d+( Pro)?$/.test(name));
+            console.error(runtimes, phones.map(({ name }) => name));
+            console.log(phones[0].udid);
+          ')"
+          echo "device=$device" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$device"
+      - name: Install Appium
+        run: |
+          npm install -g appium@3
+          appium driver install xcuitest
+          curl -fsSL -o wda.zip "https://github.com/appium/WebDriverAgent/releases/latest/download/WebDriverAgentRunner-Build-Sim-$(uname -m).zip"
+          mkdir wda && unzip -q wda.zip -d wda && find wda -maxdepth 2
+      - name: Drive Safari
+        run: |
+          xcrun simctl bootstatus "$device"
+          wda="$PWD/$(find wda -maxdepth 2 -name '*.app' | head -1)"
+          run() { node apps/web/e2e/ios/run.mjs --device "$device" --wda "$wda" "$@"; }
+          code=0
+          for attempt in 1 2 3; do
+            code=0
+            run --dist target/ios-dist-fix --out "ios-results/fix-$attempt" || code=1
+            [ $code = 0 ] && break
+          done
+          # Without this the old build doesn't even start here, as the simulator has no WebGPU.
+          app="$(echo target/ios-dist-baseline/app-*)"
+          cp apps/web/page/webgl_waits.js "$app/"
+          { echo 'import "./webgl_waits.js";'; cat "$app/boot.js"; } > boot.js && mv boot.js "$app/boot.js"
+          run --baseline --dist target/ios-dist-baseline --out ios-results/baseline || echo "the baseline failed"
+          exit $code
+      - name: Keep the crash reports
+        if: always()
+        run: |
+          mkdir -p ios-results/crashes
+          cp -R ~/Library/Logs/DiagnosticReports/. ios-results/crashes/ || true
+          ls ios-results/crashes
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-results-${{ matrix.os }}
+          path: ios-results
