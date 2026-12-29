@@ -18,6 +18,10 @@ pub enum Swipe {
     /// From the left edge to the right.
     Back,
     Down,
+    /// To what lies on the right, as to the next page. It moves the finger to the left.
+    ToNext,
+    /// To what lies on the left. It starts clear of the window's edge, which belongs to [`Self::Back`].
+    ToPrevious,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -41,13 +45,18 @@ impl Global for Rest {}
 
 impl Swipe {
     fn starts_at(self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> bool {
-        self == Self::Down || position.x < bounds.left() + EDGE
+        match self {
+            Self::Back => position.x < bounds.left() + EDGE,
+            Self::ToPrevious => position.x >= EDGE,
+            Self::Down | Self::ToNext => true,
+        }
     }
 
     /// How far a movement goes this way. GPUI keeps a finger's movement to one axis.
     fn along(self, delta: Point<Pixels>) -> Pixels {
         match self {
-            Self::Back => delta.x,
+            Self::Back | Self::ToPrevious => delta.x,
+            Self::ToNext => -delta.x,
             Self::Down => delta.y,
         }
     }
@@ -236,6 +245,24 @@ mod tests {
     #[gpui::test]
     fn a_short_swipe_does_nothing(cx: &mut TestAppContext) {
         assert_eq!(after(Swipe::Back, (6., 400.), (40., 400.), cx), (0, false));
+    }
+
+    #[gpui::test]
+    fn pages_turn_both_ways_and_leave_the_edge_and_scrolling_alone(cx: &mut TestAppContext) {
+        assert_eq!(after(Swipe::ToNext, (300., 400.), (120., 410.), cx), (1, false));
+        assert_eq!(after(Swipe::ToNext, (120., 400.), (300., 410.), cx), (0, true));
+        assert_eq!(after(Swipe::ToPrevious, (120., 400.), (300., 410.), cx), (1, false));
+        assert_eq!(after(Swipe::ToPrevious, (6., 400.), (200., 410.), cx), (0, true));
+        assert_eq!(after(Swipe::ToPrevious, (120., 600.), (125., 400.), cx), (0, true));
+    }
+
+    #[gpui::test]
+    fn a_tap_right_after_turning_a_page_counts(cx: &mut TestAppContext) {
+        let (page, cx) = page(Swipe::ToNext, false, cx);
+        swipe((300., 400.), (120., 400.), cx);
+        tap((200., 500.), cx);
+        tap((200., 500.), cx);
+        assert_eq!((page.swipes.get(), page.taps.get()), (1, 2));
     }
 
     #[gpui::test]
