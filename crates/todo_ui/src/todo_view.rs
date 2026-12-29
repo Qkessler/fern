@@ -85,6 +85,8 @@ mod quick_add_popovers;
 mod reload;
 mod timeline;
 mod today_widgets;
+#[cfg(all(test, debug_assertions, target_os = "linux"))]
+mod screenshots;
 #[cfg(all(test, debug_assertions))]
 mod tests;
 
