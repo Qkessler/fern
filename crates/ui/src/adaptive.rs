@@ -157,7 +157,7 @@ pub fn track_input(window: &Window, cx: &mut App) -> impl IntoElement + use<> {
                 window.prevent_default();
                 cx.stop_propagation();
                 let position = event.start_position;
-                window.defer(cx, move |window, cx| right_click(position, window, cx));
+                window.defer(cx, move |window, cx| press(MouseButton::Right, position, window, cx));
             });
         },
     )
@@ -172,10 +172,11 @@ fn note_mouse(window: &Window, cx: &mut App) {
     }
 }
 
-fn right_click(position: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
+/// Clicks `position` without counting as a mouse in use.
+pub(crate) fn press(button: MouseButton, position: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
     cx.default_global::<CurrentInput>().synthesizing = true;
-    let down = MouseDownEvent { button: MouseButton::Right, position, click_count: 1, ..Default::default() };
-    let up = MouseUpEvent { button: MouseButton::Right, position, click_count: 1, ..Default::default() };
+    let down = MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+    let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
     window.dispatch_event(PlatformInput::MouseDown(down), cx);
     window.dispatch_event(PlatformInput::MouseUp(up), cx);
     cx.default_global::<CurrentInput>().synthesizing = false;

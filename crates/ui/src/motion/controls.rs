@@ -1,11 +1,13 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, BoxShadow, ElementId, Hsla, IntoElement, MouseButton,
-    Pixels, StatefulInteractiveElement, Styled, Window, canvas, fill, point, px, size,
+    App, Bounds, BoxShadow, ElementId, HitboxBehavior, Hsla, IntoElement, LongPressEvent, MouseButton,
+    Pixels, ScrollWheelEvent, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, fill,
+    point, px, size,
 };
 
 use super::{MICRO, NORMAL, Track, state, tint, values};
+use crate::InputMode;
 
 #[derive(Clone, Copy, Default)]
 struct Pointer {
@@ -36,7 +38,9 @@ impl Feedback {
                 amount: Track::at([0.; 2], now),
             });
             let pointer = s.pointer.get();
-            let target = [f32::from(pointer.hover), f32::from(pointer.down && !cx.reduce_motion())];
+            // The pointer stays where a finger last tapped.
+            let hovers = pointer.hover && (pointer.down || !InputMode::of(cx).is_touch());
+            let target = [f32::from(hovers), f32::from(pointer.down && !cx.reduce_motion())];
             let [hover, press] = s.amount.update(target, now, MICRO, cx.reduce_motion());
             if [hover, press] != target {
                 window.request_animation_frame();
@@ -78,9 +82,16 @@ impl Feedback {
     pub fn surface(&self, base: Hsla, hover: Hsla, border: Option<Hsla>) -> impl IntoElement + use<> {
         let press = self.press;
         let color = tint(base, hover, self.hover).opacity(1. - 0.12 * press);
+        let pointer = self.pointer.clone();
+        let owner = self.owner;
         canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
+            |bounds, window, cx| {
+                InputMode::of(cx).is_touch().then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+            },
+            move |bounds, hitbox, window, _| {
+                if let Some(hitbox) = hitbox {
+                    show_touch(pointer, owner, hitbox, window);
+                }
                 let inset_x = (bounds.size.width * 0.015).min(px(2.)) * press;
                 let inset_y = bounds.size.height * (0.025 * press);
                 let frame = Bounds::new(
@@ -95,6 +106,34 @@ impl Feedback {
             },
         ).absolute().inset_0()
     }
+}
+
+/// GPUI clicks when the finger lifts. This shows the press while it is down, until it turns out to
+/// scroll or to open a menu.
+fn show_touch(pointer: Rc<Cell<Pointer>>, owner: gpui::EntityId, hitbox: gpui::Hitbox, window: &mut Window) {
+    let set = move |down: bool, cx: &mut App| {
+        if pointer.get().down != down {
+            pointer.set(Pointer { hover: down, down });
+            cx.notify(owner);
+        }
+    };
+    let release_to_scroll = set.clone();
+    let release_to_menu = set.clone();
+    window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+        if phase.bubble() && event.phase == TouchPhase::Started {
+            set(hitbox.is_hovered(window), cx);
+        }
+    });
+    window.on_mouse_event(move |_: &ScrollWheelEvent, phase, _, cx| {
+        if phase.capture() {
+            release_to_scroll(false, cx);
+        }
+    });
+    window.on_mouse_event(move |_: &LongPressEvent, phase, _, cx| {
+        if phase.capture() {
+            release_to_menu(false, cx);
+        }
+    });
 }
 
 /// A selected child reports its bounds in prepaint. A sibling behind the children
@@ -177,5 +216,76 @@ impl gpui::RenderOnce for Playback {
                 }
             },
         ).size(self.size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Modifiers, PlatformInput, TestAppContext, TouchEvent, TouchId, VisualTestContext};
+
+    use super::*;
+    use crate::prelude::*;
+
+    struct Host {
+        hover: Rc<Cell<f32>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let feedback = Feedback::new("control".into(), window, cx);
+            self.hover.set(feedback.hover);
+            let surface = feedback.surface(gpui::transparent_black(), gpui::black(), None);
+            feedback.bind(div().id("control").relative().size_full()).child(surface)
+        }
+    }
+
+    fn control(mode: InputMode, cx: &mut TestAppContext) -> (Rc<Cell<f32>>, &mut VisualTestContext) {
+        cx.update(theme::init);
+        cx.update(|cx| mode.set(cx));
+        let hover = Rc::new(Cell::new(0.));
+        let (_, cx) = cx.add_window_view(|_, _| Host { hover: hover.clone() });
+        cx.run_until_parked();
+        (hover, cx)
+    }
+
+    fn settle(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(NORMAL);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+
+    fn touch(phase: TouchPhase, y: f32, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let touch = TouchEvent { id: TouchId(1), phase, position: point(px(20.), px(y)), ..Default::default() };
+            window.dispatch_event(PlatformInput::Touch(touch), cx);
+        });
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn a_control_stays_highlighted_under_a_mouse(cx: &mut TestAppContext) {
+        let (hover, cx) = control(InputMode::Mouse, cx);
+        cx.simulate_mouse_move(point(px(20.), px(20.)), None, Modifiers::default());
+        cx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+        settle(cx);
+        assert_eq!(hover.get(), 1.);
+    }
+
+    #[gpui::test]
+    fn a_control_is_highlighted_only_while_a_finger_presses_it(cx: &mut TestAppContext) {
+        let (hover, cx) = control(InputMode::Touch, cx);
+        touch(TouchPhase::Started, 20., cx);
+        assert_eq!(hover.get(), 1.);
+        touch(TouchPhase::Ended, 20., cx);
+        assert_eq!(hover.get(), 0.);
+    }
+
+    #[gpui::test]
+    fn scrolling_takes_the_highlight_away(cx: &mut TestAppContext) {
+        let (hover, cx) = control(InputMode::Touch, cx);
+        touch(TouchPhase::Started, 20., cx);
+        touch(TouchPhase::Moved, 60., cx);
+        assert_eq!(hover.get(), 0.);
     }
 }

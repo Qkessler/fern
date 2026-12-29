@@ -9,6 +9,8 @@ use crate::{TestId as _, adaptive, tokens::{radius, spacing}};
 type Dismiss = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
 const GRABBER_AREA: Pixels = px(20.);
+/// The top of a sheet, where pulling it down closes it. Below it, the finger scrolls the content.
+const PULL_AREA: Pixels = px(56.);
 /// Enough of the page stays in view to show what the sheet belongs to.
 const MAX_SHARE: f32 = 0.88;
 
@@ -70,6 +72,8 @@ fn fill_width(mut content: AnyElement) -> AnyElement {
 
 impl RenderOnce for BottomSheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pull_id = (self.id.clone(), "sheet-pull").into();
+        let pull = crate::on_swipe(pull_id, crate::Swipe::Down, window, cx, crate::tap_outside);
         let theme = cx.theme();
         let colors = theme.colors();
         let scrim = if theme.is_dark() { 0.50 } else { 0.35 };
@@ -81,6 +85,7 @@ impl RenderOnce for BottomSheet {
         ));
         let viewport = window.viewport_size();
         let sheet = crate::v_flex()
+            .relative()
             .w_full()
             .occlude()
             .test_id(|| "bottom-sheet".to_owned())
@@ -107,7 +112,8 @@ impl RenderOnce for BottomSheet {
                     .max_h(Self::content_height(window))
                     .overflow_y_scroll()
                     .child(fill_width(self.content)),
-            );
+            )
+            .child(div().absolute().top_0().left_0().right_0().h(PULL_AREA).child(pull));
         let overlay = div()
             .id((self.id, "sheet-scrim"))
             .debug_selector(|| "bottom-sheet-scrim".to_owned())
@@ -130,7 +136,10 @@ impl RenderOnce for BottomSheet {
 mod tests {
     use std::{cell::Cell, rc::Rc};
 
-    use gpui::{Bounds, Context, Modifiers, Render, TestAppContext, VisualContext, VisualTestContext, size};
+    use gpui::{
+        Bounds, Context, Modifiers, PlatformInput, Render, TestAppContext, TouchEvent, TouchId, TouchPhase,
+        VisualContext, VisualTestContext, size,
+    };
 
     use super::*;
     use crate::{InputMode, Placement, PopoverAttachment, popover};
@@ -197,6 +206,23 @@ mod tests {
         assert!(open.get());
         cx.simulate_click(point(px(100.), px(60.)), Modifiers::default());
         assert!(!open.get());
+    }
+
+    #[gpui::test]
+    fn pulling_the_top_down_closes_the_sheet(cx: &mut TestAppContext) {
+        let (open, cx) = page(3, 390., InputMode::Touch, cx);
+        let top = cx.debug_bounds("bottom-sheet").unwrap().top();
+        let steps = [(TouchPhase::Started, 10.), (TouchPhase::Moved, 50.), (TouchPhase::Moved, 110.), (TouchPhase::Ended, 110.)];
+        for (phase, below) in steps {
+            let position = point(px(190.), top + px(below));
+            cx.update(|window, cx| {
+                let touch = TouchEvent { id: TouchId(1), phase, position, ..Default::default() };
+                window.dispatch_event(PlatformInput::Touch(touch), cx);
+            });
+            cx.run_until_parked();
+        }
+        assert!(!open.get());
+        assert_eq!(cx.update(|_, cx| InputMode::of(cx)), InputMode::Touch);
     }
 
     #[gpui::test]

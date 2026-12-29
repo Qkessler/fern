@@ -77,14 +77,18 @@ impl RenderOnce for BottomTabBar {
             .border_color(colors.border_variant)
             .role(gpui::Role::TabList)
             .children(self.tabs.into_iter().map(|tab| {
+                let feedback = crate::motion::Feedback::new(tab.id.clone(), window, cx);
+                let surface = feedback.surface(gpui::transparent_black(), colors.element_hover, None);
                 let color = if tab.selected { Color::Accent } else { Color::Muted };
                 let selector = format!("bottom-tab-{}", tab.id);
-                crate::v_flex()
-                    .id(tab.id)
+                let tab_element = crate::v_flex()
+                    .id(tab.id);
+                feedback.bind(tab_element)
                     .test_id(move || selector)
                     .role(gpui::Role::Tab)
                     .aria_label(tab.label.clone())
                     .aria_selected(tab.selected)
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h(Self::HEIGHT)
@@ -93,6 +97,7 @@ impl RenderOnce for BottomTabBar {
                     .gap_0p5()
                     .cursor_pointer()
                     .when_some(tab.on_click, |el, handler| el.on_click(handler))
+                    .child(surface)
                     .child(Icon::new(tab.icon).size(IconSize::Large).color(color))
                     .child(div().max_w_full().px_0p5().child(Label::new(tab.label).size(LabelSize::XSmall).color(color).truncate()))
             }))

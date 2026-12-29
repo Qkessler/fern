@@ -99,6 +99,7 @@ pub fn with_tip<E: gpui::StatefulInteractiveElement + Styled + ParentElement + I
 }
 
 pub(super) fn tip_visibility(key: gpui::ElementId, shown: bool, window: &mut Window, cx: &App) -> f32 {
+    let shown = shown && !crate::InputMode::of(cx).is_touch();
     crate::motion::value((key, "tip"), f32::from(shown), crate::motion::MICRO, window, cx)
 }
 
