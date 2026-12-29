@@ -3,6 +3,7 @@ import "./audio.js";
 import { pageText } from "./page_text.js";
 import { becomeOnlyTab } from "./single_tab.js";
 import { load } from "./storage.js";
+import "./webgl_waits.js";
 
 const boot = document.getElementById("boot");
 const notice = document.getElementById("notice");
