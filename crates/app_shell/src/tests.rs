@@ -567,31 +567,81 @@ fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
+fn touch(steps: &[(gpui::TouchPhase, gpui::Point<Pixels>)], cx: &mut gpui::VisualTestContext) {
+    for (phase, position) in steps {
+        cx.update(|window, cx| {
+            let touch =
+                gpui::TouchEvent { id: gpui::TouchId(1), phase: *phase, position: *position, ..Default::default() };
+            window.dispatch_event(gpui::PlatformInput::Touch(touch), cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn tap(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let center = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't shown")).center();
+    touch(&[(gpui::TouchPhase::Started, center), (gpui::TouchPhase::Ended, center)], cx);
+}
+
+fn swipe_back(cx: &mut gpui::VisualTestContext) {
+    use gpui::TouchPhase::*;
+    let steps = [(Started, 6.), (Moved, 40.), (Moved, 120.), (Ended, 120.)];
+    touch(&steps.map(|(phase, x)| (phase, gpui::point(px(x), px(420.)))), cx);
+}
+
+#[gpui::test]
+fn a_swipe_from_the_edge_closes_what_is_open_then_goes_back(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    tap("bottom-tab-more", cx);
+    tap("more-search", cx);
+    assert!(cx.debug_bounds("search-modal-backdrop").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("search-modal-backdrop").is_none());
+    assert!(cx.debug_bounds("more-page").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("more-page").is_none());
+    assert_eq!(app.read_with(cx, |app, _| app.section().clone()), Section::Tasks);
+}
+
+#[gpui::test]
+fn tapping_the_open_tab_returns_to_where_its_section_starts(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (app, cx) = phone_shell(store, cx);
+    let shows_lists = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| app.update(cx, |app, cx| !app.todo.update(cx, |todo, cx| todo.go_back(window, cx))))
+    };
+    assert!(!shows_lists(cx));
+    assert!(shows_lists(cx));
+    click("bottom-tab-section-tasks", cx);
+    assert!(!shows_lists(cx));
+}
+
 #[gpui::test]
 fn a_phone_switches_sections_with_tabs_and_finds_the_rest_under_more(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let (app, cx) = phone_shell(store, cx);
     let section = |cx: &mut gpui::VisualTestContext| app.read_with(cx, |app, _| app.section().clone());
     assert!(cx.debug_bounds("sidebar").is_none());
-    let tab = cx.debug_bounds("bottom-tab-tab-section-tasks").unwrap();
+    let tab = cx.debug_bounds("bottom-tab-section-tasks").unwrap();
     assert_eq!(tab.bottom(), PHONE.height);
 
-    click("bottom-tab-tab-section-calendar", cx);
+    click("bottom-tab-section-calendar", cx);
     assert_eq!(section(cx), Section::Calendar);
-    click("bottom-tab-tab-more", cx);
+    click("bottom-tab-more", cx);
     assert!(cx.debug_bounds("more-page").is_some());
     click("more-section-matrix", cx);
     assert_eq!(section(cx), Section::Matrix);
     assert!(cx.debug_bounds("more-page").is_none());
 
-    click("bottom-tab-tab-more", cx);
+    click("bottom-tab-more", cx);
     click("more-notifications", cx);
     assert!(cx.debug_bounds("bottom-sheet").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(app.read_with(cx, |app, _| !app.notices_open()));
     assert!(cx.debug_bounds("more-page").is_some());
-    click("bottom-tab-tab-section-tasks", cx);
+    click("bottom-tab-section-tasks", cx);
     assert!(cx.debug_bounds("more-page").is_none());
 }
 
@@ -603,7 +653,7 @@ fn tabs_give_way_to_the_sidebar_in_a_wider_window(cx: &mut gpui::TestAppContext)
         cx.simulate_resize(gpui::size(px(width), px(800.)));
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds("sidebar").unwrap().bottom(), px(800.));
-        assert!(cx.debug_bounds("bottom-tab-tab-more").is_none());
+        assert!(cx.debug_bounds("bottom-tab-more").is_none());
     }
 }
 
@@ -623,7 +673,7 @@ fn a_banner_lies_between_the_section_and_the_tabs(cx: &mut gpui::TestAppContext)
     });
     cx.run_until_parked();
     let banner = cx.debug_bounds("banner").unwrap();
-    assert_eq!(banner.bottom(), cx.debug_bounds("bottom-tab-tab-more").unwrap().top() - px(1.));
+    assert_eq!(banner.bottom(), cx.debug_bounds("bottom-tab-more").unwrap().top() - px(1.));
     assert!(cx.debug_bounds("floating-add").unwrap().bottom() < banner.top());
 
     cx.simulate_resize(gpui::size(px(1280.), px(800.)));
@@ -635,7 +685,7 @@ fn a_banner_lies_between_the_section_and_the_tabs(cx: &mut gpui::TestAppContext)
 fn the_search_and_its_backdrop_cover_a_phone(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let (_, cx) = phone_shell(store, cx);
-    click("bottom-tab-tab-more", cx);
+    click("bottom-tab-more", cx);
     click("more-search", cx);
     assert_eq!(cx.debug_bounds("search-modal-backdrop").unwrap().size, PHONE);
     let card = cx.debug_bounds("search-modal-card").unwrap();

@@ -409,7 +409,7 @@ pub fn render(
         // During drag the empty slot participates in layout just like its neighbors.
         let slot = div()
             .id(section_id)
-            .debug_selector(move || section_id_dbg.to_string())
+            .test_id(move || section_id_dbg.to_string())
             .relative()
             .w(px(48.))
             .flex_none()
@@ -529,6 +529,7 @@ pub fn render(
         .child(
             div()
                 .id("avatar")
+                .test_id(|| "avatar".to_owned())
                 .relative()
                 .flex_none()
                 .mb(px(7.))
@@ -621,16 +622,16 @@ pub fn render(
             .min_h_0(),
         )
         .children(sync.map(|sync| {
-            button("sync", if sync.confirmed { IconName::Check } else { IconName::RefreshCw })
+            div().flex_none().test_id(|| "rail-sync".to_owned()).child(button("sync", if sync.confirmed { IconName::Check } else { IconName::RefreshCw })
                 .spinning(sync.running)
                 .when(sync.failed, |b| b.icon_color(Color::Error).hover_icon_color(Color::Error))
                 .tooltip(Tooltip::text(sync.tooltip))
-                .on_click(sync.on_click)
+                .on_click(sync.on_click))
         }))
         .child(
             div()
                 .id("notification-bell")
-                .debug_selector(|| "notification-bell".to_owned())
+                .test_id(|| "notification-bell".to_owned())
                 .relative()
                 .flex_none()
                 .child(button("notifications", IconName::Bell).tooltip(Tooltip::text(strings.notifications)).on_click(bell.on_click))

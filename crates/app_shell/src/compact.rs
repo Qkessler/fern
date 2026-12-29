@@ -24,10 +24,6 @@ fn tab_sections(shown: &[Section]) -> Vec<Section> {
     shown.iter().filter(|section| preferred(section) || substitutes.contains(section)).cloned().collect()
 }
 
-fn tab_id(section: &Section) -> SharedString {
-    format!("tab-{}", section.id()).into()
-}
-
 impl AppShell {
     fn shown_sections(&self, cx: &App) -> Vec<Section> {
         let plugin_views = cx.try_global::<PluginBus>().map(|bus| bus.sidebar_views.clone()).unwrap_or_default();
@@ -49,16 +45,22 @@ impl AppShell {
         let in_more = self.more_open || !tabs.contains(&self.section);
         let sections = tabs.into_iter().map(|section| {
             let selected = !in_more && section == self.section;
-            BottomTab::new(tab_id(&section), section.icon(), section.title(strings))
+            BottomTab::new(section.id(), section.icon(), section.title(strings))
                 .toggle_state(selected)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select(section.clone(), window, cx);
+                    let shown = this.builtin_section(&section).filter(|_| selected);
+                    match shown {
+                        Some(shown) => shown.go_home(window, cx),
+                        None => {
+                            this.select(section.clone(), window, cx);
+                        }
+                    }
                 }))
         });
         BottomTabBar::new()
             .tabs(sections.collect::<Vec<_>>())
             .tab(
-                BottomTab::new("tab-more", IconName::Ellipsis, strings.more)
+                BottomTab::new("more", IconName::Ellipsis, strings.more)
                     .toggle_state(in_more)
                     .on_click(cx.listener(|this, _, window, cx| this.open_more(window, cx))),
             )

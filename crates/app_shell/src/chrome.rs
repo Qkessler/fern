@@ -204,12 +204,12 @@ impl AppShell {
                 )
                 .child(div().my_1().child(Divider::horizontal()))
             })
-            .child(
+            .child(div().test_id(|| "account-settings".to_owned()).child(
                 ListItem::new("account-settings")
                     .start_slot(Icon::new(IconName::Settings).color(Color::Icon))
                     .child(Label::new(strings.settings))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(None, cx))),
-            )
+            ))
             .child(
                 ListItem::new("account-statistics")
                     .start_slot(Icon::new(IconName::ChartNoAxesColumn).color(Color::Icon))

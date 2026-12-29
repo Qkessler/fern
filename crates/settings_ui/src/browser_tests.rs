@@ -94,6 +94,29 @@ fn a_phone_shows_the_list_of_pages_then_one_page_and_goes_back(cx: &mut TestAppC
     assert_eq!(dismissals.get(), 1);
 }
 
+fn swipe_back(cx: &mut gpui::VisualTestContext) {
+    use gpui::TouchPhase::*;
+    for (phase, x) in [(Started, 6.), (Moved, 40.), (Moved, 120.), (Ended, 120.)] {
+        let position = gpui::point(gpui::px(x), gpui::px(420.));
+        cx.update(|window, cx| {
+            let touch = gpui::TouchEvent { id: gpui::TouchId(1), phase, position, ..Default::default() };
+            window.dispatch_event(gpui::PlatformInput::Touch(touch), cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_swipe_goes_from_a_page_to_the_list(cx: &mut TestAppContext) {
+    let (_, cx) = open_embedded(390., 844., cx);
+    cx.update(|_, cx| ui::InputMode::Touch.set(cx));
+    click("settings-more", cx);
+    cx.update(|_, cx| ui::InputMode::Touch.set(cx));
+    swipe_back(cx);
+    assert!(cx.debug_bounds("settings-page").is_none());
+    assert!(cx.debug_bounds("settings-appearance").is_some());
+}
+
 #[gpui::test]
 fn a_wide_window_shows_settings_as_a_dialog_over_the_app(cx: &mut TestAppContext) {
     let (_, cx) = open_embedded(1280., 800., cx);

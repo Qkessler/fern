@@ -40,6 +40,11 @@ pub(super) fn page_title(text: &'static str) -> Div {
 }
 
 impl SettingsWindow {
+    /// The page's name, unless the header above it already says it.
+    fn own_title(&self, text: &'static str, window: &Window) -> Option<Div> {
+        (!self.is_compact(window)).then(|| page_title(text))
+    }
+
     pub(super) fn render_active_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
         let strings = i18n::t(cx);
@@ -768,7 +773,7 @@ impl SettingsWindow {
     pub(super) fn render_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let body = v_flex()
             .id("settings-page")
-            .debug_selector(|| "settings-page".to_owned())
+            .test_id(|| "settings-page".to_owned())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
@@ -781,12 +786,12 @@ impl SettingsWindow {
             Page::Cloud => self.render_cloud_page(body, window, cx),
             #[cfg(target_arch = "wasm32")]
             Page::Cloud => body.into_any_element(),
-            Page::SmartList => self.render_smart_list_page(body, cx),
-            Page::DateTime => self.render_date_time_page(body, cx),
+            Page::SmartList => self.render_smart_list_page(body, window, cx),
+            Page::DateTime => self.render_date_time_page(body, window, cx),
             Page::Appearance => body.child(self.render_appearance(cx)).into_any_element(),
             Page::More => self.render_more_page(body, cx),
-            Page::Notifications => self.render_notifications_page(body, cx),
-            Page::Features => self.render_features_page(body, cx),
+            Page::Notifications => self.render_notifications_page(body, window, cx),
+            Page::Features => self.render_features_page(body, window, cx),
             Page::Sync => match &self.host.browser_connection {
                 Some(connection) => body.child(connection.clone()).into_any_element(),
                 #[cfg(not(target_arch = "wasm32"))]
@@ -821,7 +826,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn render_smart_list_page(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_smart_list_page(&self, body: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let surface = cx.theme().colors().surface_background;
         let row = |this: &Self, list: SmartList, cx: &mut Context<Self>| {
@@ -863,7 +868,7 @@ impl SettingsWindow {
             wont_do,
             trash,
         ] = SmartList::ALL;
-        body.child(page_title(strings.settings_pages[0]))
+        body.children(self.own_title(strings.settings_pages[0], window))
             .child(
                 page_group(surface)
                     .children([all, today, tomorrow, next7, inbox, summary].map(|l| row(self, l, cx))),
@@ -876,7 +881,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn render_date_time_page(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_date_time_page(&self, body: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let surface = cx.theme().colors().surface_background;
         let week_start = self.preferences.week_start;
@@ -928,7 +933,7 @@ impl SettingsWindow {
             .collect();
         body.child(
             v_flex()
-                .child(page_title(strings.settings_pages[1]))
+                .children(self.own_title(strings.settings_pages[1], window))
                 .child(
                     page_group(surface)
                         .child(self.select_row(
@@ -1266,7 +1271,7 @@ impl SettingsWindow {
         .into_any_element()
     }
 
-    fn render_notifications_page(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_notifications_page(&self, body: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let colors = theme.colors();
@@ -1307,7 +1312,7 @@ impl SettingsWindow {
             )
         });
         let in_browser = self.host.browser_connection.is_some();
-        let body = body.child(page_title(strings.notifications_page)).when(!in_browser, |body| body.child(
+        let body = body.children(self.own_title(strings.notifications_page, window)).when(!in_browser, |body| body.child(
             page_group(colors.surface_background).children(
                 strings
                     .notification_items
@@ -1502,7 +1507,7 @@ impl SettingsWindow {
         .into_any_element()
     }
 
-    fn render_features_page(&self, body: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_features_page(&self, body: Stateful<Div>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         let colors = theme.colors();
@@ -1525,7 +1530,7 @@ impl SettingsWindow {
             |f| f.life_clock = !f.life_clock,
             |f| f.horizons = !f.horizons,
         ];
-        body.child(page_title(strings.features))
+        body.children(self.own_title(strings.features, window))
             .child(
                 page_group(colors.surface_background).children(
                     strings
@@ -1543,7 +1548,7 @@ impl SettingsWindow {
                                     h_flex()
                                         .id(SharedString::from(format!("feature-{i}")))
                                         .when(ui::InputMode::of(cx).is_touch(), |row| row.min_h(ui::adaptive::TOUCH_TARGET))
-                                        .debug_selector(move || format!("settings-feature-{i}"))
+                                        .test_id(move || format!("settings-feature-{i}"))
                                         .cursor_pointer()
                                         .child(div().flex_1().child(Label::new(name)))
                                         .child(Switch::new().toggle_state(on))

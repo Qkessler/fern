@@ -1002,14 +1002,20 @@ impl SettingsWindow {
     }
 
     fn render_close_button(&self, cx: &Context<Self>) -> impl IntoElement {
-        IconButton::new("close-settings", IconName::X)
-            .icon_color(Color::Muted)
-            .tooltip(Tooltip::text(i18n::t(cx).close))
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+        div().flex_none().test_id(|| "settings-close".to_owned()).child(
+            IconButton::new("close-settings", IconName::X)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text(i18n::t(cx).close))
+                .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+        )
     }
 
     /// A dialog where the window has room around it, else the whole window.
-    fn render_embedded(&self, content: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_embedded(&self, content: impl IntoElement, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let settings = cx.entity().downgrade();
+        let swipe_back = ui::on_swipe("settings-swipe-back".into(), ui::Swipe::Back, window, cx, move |window, cx| {
+            settings.update(cx, |settings, cx| settings.dismiss(window, cx)).ok();
+        });
         let colors = cx.theme().colors();
         let layer = div().id("settings-layer").absolute().inset_0().occlude();
         if WidthClass::of(window) != WidthClass::Expanded {
@@ -1018,6 +1024,7 @@ impl SettingsWindow {
                 .pt(adaptive::covered_top(window))
                 .pb(adaptive::covered_bottom(window))
                 .child(content)
+                .child(swipe_back)
                 .into_any_element();
         }
         let scrim = if cx.theme().is_dark() { 0.50 } else { 0.35 };

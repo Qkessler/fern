@@ -117,6 +117,9 @@ trait WorkspaceSection {
     fn go_back(&self, _: &mut Window, _: &mut App) -> bool {
         false
     }
+
+    /// Its tab was tapped while it already shows: back to where the section starts.
+    fn go_home(&self, _: &mut Window, _: &mut App) {}
 }
 
 macro_rules! impl_workspace_section {
@@ -154,6 +157,10 @@ impl_workspace_section!(
 
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
             self.update(cx, |todo, cx| todo.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |todo, cx| todo.go_home(window, cx));
         }
     },
     CalendarView,
@@ -921,9 +928,13 @@ impl AppShell {
     }
 
     fn dismiss_transient(&mut self, _: &DismissTransient, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dismiss_any_transient(window, cx) && !self.go_back(window, cx) {
+        if !self.close_or_go_back(window, cx) {
             cx.propagate();
         }
+    }
+
+    fn close_or_go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.dismiss_any_transient(window, cx) || self.go_back(window, cx)
     }
 
     fn sync_shell_edges(&mut self, edges: Edges<bool>, cx: &mut Context<Self>) {
@@ -1248,6 +1259,12 @@ impl Render for AppShell {
                         .child(search),
                 )
             });
+        let shell = cx.entity().downgrade();
+        let swipe_back = compact.then(|| {
+            ui::on_swipe("swipe-back".into(), ui::Swipe::Back, window, cx, move |window, cx| {
+                shell.update(cx, |shell, cx| shell.close_or_go_back(window, cx)).ok();
+            })
+        });
         v_flex()
             .relative()
             .size_full()
@@ -1261,6 +1278,7 @@ impl Render for AppShell {
             .child(content)
             .children(desktop_common::celebration::overlay(window, cx))
             .children(self.render_active_alerts(window, cx))
+            .children(swipe_back)
             .child(ui::motion::PanelExits)
             // A ring under a finger held long enough: lifting it opens the context menu.
             .when_some(touch::held(), |el, at| {

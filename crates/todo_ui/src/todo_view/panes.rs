@@ -96,6 +96,14 @@ impl TodoView {
         true
     }
 
+    /// To the tasks, from the lists before them or the details after them.
+    pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.shows(Pane::Details) {
+            self.go_back(window, cx);
+        }
+        self.show_pane(Pane::Tasks, cx);
+    }
+
     pub(super) fn show_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.panes.show(pane);
         cx.notify();
