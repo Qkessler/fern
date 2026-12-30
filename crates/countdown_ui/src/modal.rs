@@ -13,7 +13,9 @@ use desktop_common::text_input::{Cancelled, Changed, Mode, Submitted, TextInput}
 use desktop_common::{calendar, colors as lists_panel};
 use fern_i18n::{self as i18n, Strings};
 
-use crate::compact::{is_touch, named, over_window, under_field};
+use ui::over_window;
+
+use crate::compact::{is_touch, named, under_field};
 use crate::{CountdownView, Filter, PendingFocus, kind_icon, kind_label};
 
 const LABEL_WIDTH: Pixels = px(114.);
@@ -357,6 +359,10 @@ impl CountdownView {
             {
                 this.pending_focus = None;
                 window.focus(&draft.name.focus_handle(cx), cx);
+                cx.notify();
+                return;
+            }
+            if std::mem::take(&mut this.confirm_discard) {
                 cx.notify();
                 return;
             }
@@ -876,7 +882,7 @@ impl CountdownView {
             let title = div().flex_1().min_w_0().child(Label::new(title).weight(FontWeight::SEMIBOLD).truncate());
             // The keyboard leaves no room below the fields, so the form is saved from its top.
             let header = h_flex().flex_none().gap_1().child(named("countdown-close", close)).child(title).child(save);
-            let body = v_scroll("countdown-fields", div().id("countdown-fields-scroll").pb_2().pr_3().child(fields)).compact();
+            let body = v_scroll("countdown-fields", div().id("countdown-fields-scroll").pb_2().pr_3().child(fields)).compact().mr(px(-12.));
             let content = v_flex()
                 .test_id(|| "countdown-form".to_owned())
                 .max_h(BottomSheet::content_height(window))

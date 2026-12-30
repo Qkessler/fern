@@ -23,7 +23,8 @@ use desktop_common::data_version::{DataScope, DataVersion, ViewRefreshState, dat
 use desktop_common::{actions, layout, paths::attachments_dir};
 use fern_i18n::{self as i18n, Strings};
 
-use compact::{CONFIRM_PRIORITY, named, over_window};
+use compact::{CONFIRM_PRIORITY, named};
+use ui::over_window;
 use modal::Draft;
 #[cfg(debug_assertions)]
 use modal::{DateField, DraftRow};
@@ -633,7 +634,9 @@ impl Render for CountdownView {
                     .px(px(if compact { 16. } else { 22. }))
                     .gap_1()
                     // The original's "Countdown ▾": Active or Archived countdowns.
-                    .child(
+                    .child(if compact && self.show_archived {
+                        self.render_archive_title(cx).into_any_element()
+                    } else {
                         div()
                             .relative()
                             .child(
@@ -656,8 +659,9 @@ impl Render for CountdownView {
                             )
                             .when(self.title_menu, |el| {
                                 el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_title_menu(cx)))
-                            }),
-                    )
+                            })
+                            .into_any_element()
+                    })
                     .child(desktop_common::window_chrome::macos_window_drag_area(
                         div().id("countdown-header-drag").flex_1().h_full(),
                     ))
@@ -762,6 +766,7 @@ impl Render for CountdownView {
                                 .flex()
                                 .items_center()
                                 .cursor_pointer()
+                                .when(InputMode::of(cx).is_touch(), |el| el.active(|style| style.opacity(0.7)))
                                 .child(pill)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.filter = filter;
@@ -820,7 +825,11 @@ impl Render for CountdownView {
                             this.confirm_delete = None;
                             this.delete(id, cx);
                         }));
-                el.child(over_window(dialog, CONFIRM_PRIORITY, window))
+                if compact || InputMode::of(cx).is_touch() {
+                    el.child(over_window(dialog, CONFIRM_PRIORITY, window))
+                } else {
+                    el.child(dialog)
+                }
             })
     }
 }

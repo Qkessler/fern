@@ -2,9 +2,9 @@
 //! thumb's reach, and sheets in place of menus and the dialog.
 
 use fern_i18n as i18n;
-use gpui::{FocusHandle, Focusable as _, FontWeight, anchored, deferred, point};
+use gpui::{FocusHandle, Focusable as _, FontWeight};
 use ui::prelude::*;
-use ui::{ConfirmDialog, FloatingActionButton, InputMode, Placement, PopoverAttachment};
+use ui::{ConfirmDialog, FloatingActionButton, InputMode, Placement, PopoverAttachment, over_window};
 
 use crate::modal::Draft;
 use crate::CountdownView;
@@ -20,13 +20,6 @@ pub(crate) fn is_touch(cx: &App) -> bool {
 pub(crate) fn named(id: impl Into<SharedString>, content: impl IntoElement) -> Div {
     let id = id.into();
     div().test_id(move || id.to_string()).child(content)
-}
-
-/// Lays a dialog over the shell's bars and any open sheet.
-pub(crate) fn over_window(dialog: impl IntoElement, priority: usize, window: &Window) -> impl IntoElement {
-    let size = window.viewport_size();
-    let layer = div().relative().w(size.width).h(size.height).child(dialog);
-    deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(priority)
 }
 
 impl CountdownView {
@@ -69,6 +62,22 @@ impl CountdownView {
                 })
                 .into_any_element()
         })
+    }
+
+    pub(crate) fn render_archive_title(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let strings = i18n::t(cx);
+        h_flex()
+            .ml(px(-12.))
+            .gap_1()
+            .child(named(
+                "countdown-back",
+                IconButton::new("countdown-back", IconName::ChevronLeft).aria_label(strings.back).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.go_back(window, cx);
+                    },
+                )),
+            ))
+            .child(Label::new(strings.habit_archived).size(LabelSize::Large).weight(FontWeight::SEMIBOLD))
     }
 
     /// The room below the last card that lets it scroll clear of the add button.

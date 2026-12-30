@@ -106,8 +106,8 @@ fn holding_a_card_archives_it_and_back_leaves_the_archive(cx: &mut TestAppContex
     tap("countdown-title", cx);
     tap("countdowns-archived", cx);
     assert!(cx.debug_bounds("countdown-floating-add").is_none());
-    assert!(view.update_in(cx, |view, window, cx| view.go_back(window, cx)));
-    cx.run_until_parked();
+    tap("countdown-back", cx);
+    assert!(!view.update_in(cx, |view, window, cx| view.go_back(window, cx)));
     assert!(cx.debug_bounds("countdown-floating-add").is_some());
 }
 

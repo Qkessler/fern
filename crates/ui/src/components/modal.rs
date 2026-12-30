@@ -180,6 +180,13 @@ impl RenderOnce for Modal {
     }
 }
 
+/// Lays a dialog over the shell's bars and any open sheet.
+pub fn over_window(dialog: impl IntoElement, priority: usize, window: &Window) -> impl IntoElement {
+    let size = window.viewport_size();
+    let layer = div().relative().w(size.width).h(size.height).child(dialog);
+    gpui::deferred(gpui::anchored().position(gpui::point(px(0.), px(0.))).child(layer)).with_priority(priority)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{cell::Cell, rc::Rc};
