@@ -1107,8 +1107,7 @@ impl Render for SummaryView {
             ))
             .when(options_beside || options_open, |el| el.child(self.render_options(window, cx)))
             .when_some(self.pending_options.clone(), |el, next| {
-                el.child(
-                    ConfirmDialog::new(
+                let dialog = ConfirmDialog::new(
                         "summary-overwrite",
                         strings.summary_overwrite_title,
                         strings.cancel,
@@ -1122,12 +1121,11 @@ impl Render for SummaryView {
                         }))
                         .on_confirm(cx.listener(move |this, _, _, cx| {
                             this.apply_options(next.clone(), cx);
-                        })),
-                )
+                        }));
+                el.child(if compact { ui::over_window(dialog, 1, window).into_any_element() } else { dialog.into_any_element() })
             })
             .when_some(self.confirm_delete_template.clone(), |el, (id, name)| {
-                el.child(
-                    div()
+                let dialog = div()
                         .absolute()
                         .inset_0()
                         .when(cfg!(test), |el| el.debug_selector(|| "summary-template-delete-modal".to_owned()))
@@ -1153,8 +1151,8 @@ impl Render for SummaryView {
                                     this.refresh_templates(cx);
                                     desktop_common::data_version::data_changed(cx.entity_id(), cx);
                                 })),
-                        ),
-                )
+                        );
+                el.child(if compact { ui::over_window(dialog, 1, window).into_any_element() } else { dialog.into_any_element() })
             })
     }
 }
