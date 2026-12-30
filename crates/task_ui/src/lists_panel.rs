@@ -1045,7 +1045,7 @@ pub fn render(
                             let on_add_list = on_add_list.clone();
                             move |ev, window, cx| on_add_list(ev, window, cx)
                         }),
-                )),
+                ).test_id(|| "add-list".to_owned())),
             )
             .into_any_element()
     };
