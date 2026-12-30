@@ -182,9 +182,10 @@ pub struct TextInput {
     /// Byte ranges shown in the accent color on a tinted background, such as the date and tags
     /// quick add recognized.
     highlights: Vec<Range<usize>>,
-    /// A password field: the text shows as "*", one per Unicode scalar value, and it cannot be
+    /// A password field: the text shows as `mask`, one per Unicode scalar value, and it cannot be
     /// copied.
     masked: bool,
+    mask: char,
     /// When true, the user can select and copy text, but cannot modify the content.
     read_only: bool,
     /// When true on a single-line input, pasting 2+ non-empty lines emits [`MultiLinePasted`]
@@ -230,6 +231,7 @@ impl TextInput {
             cancellable: true,
             highlights: Vec::new(),
             masked: false,
+            mask: '*',
             read_only: false,
             intercept_multiline_paste: false,
             intercept_image_paste: false,
@@ -1175,11 +1177,11 @@ impl TextInput {
     }
 
     /// Maps a byte offset in `self.content` to a byte offset in the displayed text
-    /// (which differs when `self.masked` replaces each Unicode `char` with a single `'*'`).
+    /// (which differs when `self.masked` replaces each Unicode `char` with a single `mask`).
     fn display_offset(&self, byte_offset: usize) -> usize {
         let clamped = snap_char_boundary(&self.content, byte_offset);
         if self.masked {
-            self.content[..clamped].chars().count()
+            self.content[..clamped].chars().count() * self.mask.len_utf8()
         } else {
             clamped
         }
@@ -1246,7 +1248,7 @@ impl TextInput {
             let byte_offset = self
                 .content
                 .char_indices()
-                .nth(offset)
+                .nth(offset / self.mask.len_utf8())
                 .map_or(self.content.len(), |(idx, _)| idx);
             self.content
                 .grapheme_indices(true)
@@ -1586,6 +1588,11 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.context_menu.is_some() && !self.focus_handle.is_focused(window) {
             self.context_menu = None;
+        }
+        // A real field shows its own dots while it has the focus.
+        let mask = if native_field::enabled(cx) { '•' } else { '*' };
+        if std::mem::replace(&mut self.mask, mask) != mask {
+            self.last_layout = None;
         }
         div()
             .flex()

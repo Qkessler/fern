@@ -124,9 +124,9 @@ impl IntoElement for TextElement {
     }
 }
 
-/// A password field's text: one "*" per Unicode scalar value (`char`), not per UTF-8 byte.
-pub(super) fn masked_text(text: &str) -> SharedString {
-    "*".repeat(text.chars().count()).into()
+/// A password field's text: one `mask` per Unicode scalar value (`char`), not per UTF-8 byte.
+pub(super) fn masked_text(text: &str, mask: char) -> SharedString {
+    text.chars().map(|_| mask).collect::<String>().into()
 }
 
 /// The text to display and its style runs (placeholder, IME underline).
@@ -142,7 +142,7 @@ fn display_runs(
     let (text, color) = if is_placeholder {
         (input.placeholder.clone(), input.placeholder_color.unwrap_or(placeholder_color))
     } else if input.masked {
-        (masked_text(&input.content), input.text_color.unwrap_or(style.color))
+        (masked_text(&input.content, input.mask), input.text_color.unwrap_or(style.color))
     } else {
         (input.content.clone(), input.text_color.unwrap_or(style.color))
     };

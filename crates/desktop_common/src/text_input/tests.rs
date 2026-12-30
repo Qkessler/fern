@@ -345,10 +345,11 @@ fn assert_paint_is_clipped(input: &Entity<TextInput>, cx: &mut VisualTestContext
 #[test]
 fn masked_text_counts_unicode_chars_not_utf8_bytes() {
     let text = "s3cret-é漢🙂";
-    let masked = masked_text(text);
+    let masked = masked_text(text, '*');
     assert_eq!(masked.len(), text.chars().count());
     assert_eq!(masked.len(), 10);
     assert!(masked.chars().all(|c| c == '*'));
+    assert_eq!(masked_text(text, '•').chars().count(), 10);
 }
 
 #[gpui::test]
