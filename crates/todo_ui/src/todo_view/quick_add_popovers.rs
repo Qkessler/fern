@@ -193,6 +193,7 @@ impl TodoView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let available = ui::PopoverAttachment::available_size(window, cx);
+        let touch = ui::InputMode::of(cx).is_touch();
         popover(cx)
             .w(px(260.).min(available.width.max(px(0.))))
             .max_h(available.height.max(px(0.)))
@@ -204,7 +205,12 @@ impl TodoView {
                 cx.notify();
             }))
             .child(tabs)
-            .child(ui::v_scroll(scroll_id, v_flex().id("add-picker-content").child(content)).compact())
+            .child(
+                // Room for the scrollbar beside what a finger scrolls.
+                ui::v_scroll(scroll_id, v_flex().id("add-picker-content").when(touch, |el| el.pr_2()).child(content))
+                    .compact()
+                    .when(touch, |el| el.mr(px(-8.))),
+            )
             .child(actions)
             .into_any_element()
     }

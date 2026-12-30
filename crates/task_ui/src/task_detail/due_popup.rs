@@ -769,6 +769,7 @@ impl TaskDetail {
                 })
                 .children(deadline_menu)
             });
+        let touch = ui::InputMode::of(cx).is_touch();
         popover(cx)
             .w(px(260.).min(available.width.max(px(0.))))
             .max_h(available.height.max(px(0.)))
@@ -780,8 +781,9 @@ impl TaskDetail {
             .child(
                 v_scroll(
                     "due-popup-content-scroll",
-                    v_flex().id("due-popup-content").child(content),
+                    v_flex().id("due-popup-content").when(touch, |el| el.pr_2()).child(content),
                 )
+                .when(touch, |el| el.mr(px(-8.)))
                 .min_h_0()
                 .compact(),
             )
@@ -1214,6 +1216,7 @@ impl TaskDetail {
                 )
             });
 
+        let touch = ui::InputMode::of(cx).is_touch();
         popover(cx)
             .debug_selector(|| "task-detail-completed-at-popover".to_owned())
             .w(px(260.).min(available.width.max(px(0.))))
@@ -1226,8 +1229,9 @@ impl TaskDetail {
             .child(
                 v_scroll(
                     "completed-at-popup-content-scroll",
-                    v_flex().id("completed-at-popup-content").child(content),
+                    v_flex().id("completed-at-popup-content").when(touch, |el| el.pr_2()).child(content),
                 )
+                .when(touch, |el| el.mr(px(-8.)))
                 .min_h_0()
                 .compact(),
             )
