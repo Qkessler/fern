@@ -101,6 +101,7 @@ impl CalendarView {
             && (0..i64::from(days)).contains(&(day - first).num_days())
         {
             self.anchor = first;
+            self.month = calendar::month_start(first);
         }
         self.apply_mode(mode, cx);
         true

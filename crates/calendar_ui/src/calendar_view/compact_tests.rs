@@ -339,6 +339,17 @@ fn going_back_returns_to_the_same_three_days_and_to_the_year(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn going_back_from_the_next_month_returns_to_the_same_three_days(cx: &mut TestAppContext) {
+    let mut phone = screen(PHONE, InputMode::Touch, cx);
+    phone.set_mode(CalendarMode::MultiDay(3));
+    phone.update(|view, _, cx| view.select_day(NaiveDate::from_ymd_opt(2026, 3, 30).unwrap(), cx));
+    let shown = phone.update(|view, _, cx| view.shown_days(cx));
+    phone.tap("calendar-day-header-2026-04-01");
+    assert!(phone.update(|view, _, cx| view.go_back(cx)));
+    assert_eq!(phone.update(|view, _, cx| view.shown_days(cx)), shown);
+}
+
+#[gpui::test]
 fn the_agenda_leads_back_to_today_after_scrolling(cx: &mut TestAppContext) {
     let mut phone = screen(PHONE, InputMode::Touch, cx);
     for days in 0..40 {
