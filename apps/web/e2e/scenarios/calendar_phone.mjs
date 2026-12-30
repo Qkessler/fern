@@ -11,7 +11,7 @@ export async function run({ fern, screenshot }) {
   const { height } = fern.page.viewportSize();
   const settle = () => fern.page.waitForTimeout(600);
   const closeSheet = async () => {
-    await fern.page.touchscreen.tap(200, 20);
+    await fern.tapBesideSheet();
     await fern.waitUntilGone("bottom-sheet");
   };
   const show = async (view) => {
@@ -67,6 +67,7 @@ export async function run({ fern, screenshot }) {
   await fern.tap(`due-day-${other}`);
   await fern.tap("due-popup-ok");
   await fern.task(ADDED, (task) => task.dueDate === other);
+  await fern.waitUntilGone("due-popup-ok");
   await closeSheet();
 
   await fern.tap("calendar-more-button");

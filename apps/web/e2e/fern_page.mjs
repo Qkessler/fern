@@ -241,6 +241,15 @@ export class FernPage {
     }
   }
 
+  /** Taps above the sheet once, and again only when the page was too slow to take it for a tap. */
+  async tapBesideSheet() {
+    const above = [this.page.viewportSize().width / 2, 20];
+    while ((await this.touchAt(above)) >= FERN_LONG_PRESS_MS) {
+      await this.page.waitForTimeout(SETTLE_MS);
+      if (!(await this.shownMenu())) return;
+    }
+  }
+
   /** Touches the screen for an instant, and returns how long that was for the page. */
   async touchAt([x, y]) {
     await this.page.evaluate(() => {
