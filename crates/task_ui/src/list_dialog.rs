@@ -404,6 +404,7 @@ impl Render for ListDialog {
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("list-dialog-{which:?}")))
+                        .test_id(move || format!("list-dialog-{which:?}").to_lowercase())
                         .h(touch_size(px(32.), cx))
                         .px_2p5()
                         .rounded(px(6.))
@@ -598,42 +599,59 @@ impl Render for ListDialog {
             .child(row(strings.show_in_smart_list, 44., smart_menu))
             .children(self.error.clone().map(|e| Label::new(e).size(LabelSize::Small).color(Color::Error)));
 
+        let title = div()
+            .text_size(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if self.editing.is_some() { strings.edit_list } else { strings.add_list });
+        let close = IconButton::new("list-dialog-x", IconName::X)
+            .icon_color(Color::Muted)
+            .tooltip(ui::Tooltip::text(strings.close))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Closed)));
+        let save = Button::new("list-dialog-save", if self.editing.is_some() { strings.save } else { strings.add })
+            .variant(ButtonVariant::Primary)
+            .disabled(!can_save)
+            .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+        // On a phone the buttons are beside the title, so that they leave the keyboard's rows to
+        // the fields.
+        let (header, close, footer) = if narrow && crate::touch::active(cx) {
+            let header = h_flex()
+                .flex_none()
+                .p(px(8.))
+                .gap_1()
+                .child(close)
+                .child(title.flex_1().min_w_0().truncate())
+                .child(save);
+            (header.into_any_element(), None, None)
+        } else {
+            let header = div()
+                .h(px(if compact { 44. } else { 54. }))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(title);
+            let footer = h_flex()
+                .flex_none()
+                .px(px(25.))
+                .pt(px(6.))
+                .pb(px(if compact { 10. } else { 17. }))
+                .justify_end()
+                .gap(px(12.))
+                .child(
+                    Button::new("list-dialog-cancel", strings.cancel)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Closed))),
+                )
+                .child(save);
+            (header.into_any_element(), Some(close), Some(footer))
+        };
+
         let form = v_flex()
             .map(|el| if narrow { el.w_full() } else { el.w(px(382.)).flex_none() })
             .h_full()
-            .child(
-                div()
-                    .h(px(if compact { 44. } else { 54. }))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(if self.editing.is_some() { strings.edit_list } else { strings.add_list })),
-            )
+            .child(header)
             .child(v_scroll("list-dialog-scroll", fields).flex_1().compact())
-            .child(
-                h_flex()
-                    .flex_none()
-                    .px(px(25.))
-                    .pt(px(6.))
-                    .pb(px(if compact { 10. } else { 17. }))
-                    .justify_end()
-                    .gap(px(12.))
-                    .child(
-                        Button::new("list-dialog-cancel", strings.cancel)
-                            .variant(ButtonVariant::Secondary)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Closed))),
-                    )
-                    .child(
-                        Button::new(
-                            "list-dialog-save",
-                            if self.editing.is_some() { strings.save } else { strings.add },
-                        )
-                        .variant(ButtonVariant::Primary)
-                        .disabled(!can_save)
-                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    ),
-            );
+            .children(footer);
 
         div()
             .absolute()
@@ -651,14 +669,9 @@ impl Render for ListDialog {
                             .size_full()
                             .child(form)
                             .when(!narrow, |el| el.child(div().flex_1().h_full().child(self.render_preview(cx))))
-                            .child(
-                                div().absolute().top(px(if compact { 9. } else { 14. })).right(px(14.)).child(
-                                    IconButton::new("list-dialog-x", IconName::X)
-                                        .icon_color(Color::Muted)
-                                        .tooltip(ui::Tooltip::text(strings.close))
-                                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Closed))),
-                                ),
-                            ),
+                            .children(close.map(|close| {
+                                div().absolute().top(px(if compact { 9. } else { 14. })).right(px(14.)).child(close)
+                            })),
                     ),
             )
             .children(self.new_folder.clone())
