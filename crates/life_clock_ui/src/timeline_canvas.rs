@@ -12,7 +12,7 @@ use gpui::{
     App, Bounds, ContentMask, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextAlign,
     TextRun, Window, canvas, fill, point, px, rgb,
 };
-use ui::WidthClass;
+use ui::{InputMode, WidthClass};
 use ui::prelude::*;
 
 use crate::LifeClockPaletteMode;
@@ -492,7 +492,11 @@ pub(crate) fn render_timeline_canvas(
             .max(desktop_common::layout::sidebar_top_inset(window, cx) - px(14.)),
     );
     let ltag = locale_tag(locale);
-    let reference_width = reference_width(WidthClass::of(window));
+    let reference_width = match WidthClass::of(window) {
+        // A mouse's window is dragged through these widths, and the rows shouldn't jump on the way.
+        WidthClass::Medium if !InputMode::of(cx).is_touch() => REFERENCE_WIDTH_PX,
+        width_class => reference_width(width_class),
+    };
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {

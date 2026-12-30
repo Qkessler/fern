@@ -609,7 +609,7 @@ impl LifeClockView {
                             .py_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.age_heading.opacity(0.08)))
-                            .active(|s| s.bg(palette.age_heading.opacity(0.16)))
+                            .when(touch, |el| el.active(|s| s.bg(palette.age_heading.opacity(0.16))))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_popover(cx);
                             }))
@@ -646,7 +646,7 @@ impl LifeClockView {
                             .py_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.quote_text.opacity(0.05)))
-                            .active(|s| s.bg(palette.quote_text.opacity(0.10)))
+                            .when(touch, |el| el.active(|s| s.bg(palette.quote_text.opacity(0.10))))
                             .tooltip(Tooltip::text(strings.life_clock_quote_hint))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cycle_quote(cx);
