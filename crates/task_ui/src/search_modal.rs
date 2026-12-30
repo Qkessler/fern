@@ -1009,82 +1009,83 @@ impl SearchModal {
                     .filter(|loc| !loc.is_empty() && !task_rows::match_ranges(loc, query).is_empty())
                     .map(str::to_owned);
                 let marker = if task.kind == Kind::Note {
-                                Icon::new(IconName::FileText).size(IconSize::Small).color(Color::Muted).into_any_element()
-                            } else {
-                                let done = task.is_completed();
-                                let wont_do = task.is_wont_do();
-                                let read_only = self.is_task_read_only(task);
-                                let task_snapshot = task.clone();
-                                Checkbox::new(SharedString::from(format!("search-checkbox-{id}")))
-                                    .size(if touch { px(18.) } else { px(14.) })
-                                    .toggle_state(done)
-                                    .in_progress(task.is_in_progress())
-                                    .dismissed(wont_do)
-                                    .tint(task_rows::priority_color(task.priority, &theme))
-                                    .when(!read_only, |cb| {
-                                        cb.on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.toggle_task_completion(&task_snapshot, cx);
-                                        }))
-                                    })
-                                    .into_any_element()
-                            };
-                let title = 
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(text_size)
-                                    .line_height(line_height)
-                                    .when(task.is_completed(), |el| el.text_color(theme.colors().text_muted).line_through())
-                                    .child(self.highlighted(&task.title, query, cx));
+                    Icon::new(IconName::FileText).size(IconSize::Small).color(Color::Muted).into_any_element()
+                } else {
+                    let done = task.is_completed();
+                    let wont_do = task.is_wont_do();
+                    let read_only = self.is_task_read_only(task);
+                    let task_snapshot = task.clone();
+                    Checkbox::new(SharedString::from(format!("search-checkbox-{id}")))
+                        .size(if touch { px(18.) } else { px(14.) })
+                        .toggle_state(done)
+                        .in_progress(task.is_in_progress())
+                        .dismissed(wont_do)
+                        .tint(task_rows::priority_color(task.priority, &theme))
+                        .when(!read_only, |cb| {
+                            cb.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_task_completion(&task_snapshot, cx);
+                            }))
+                        })
+                        .into_any_element()
+                };
+                let title = div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text_size)
+                    .line_height(line_height)
+                    .when(task.is_completed(), |el| el.text_color(theme.colors().text_muted).line_through())
+                    .child(self.highlighted(&task.title, query, cx));
                 let details = |row: ui::HorizontalStack| {
                     row.when_some(due, |el, (label, overdue)| {
-                                el.child(
+                        el.child(
+                            Label::new(label)
+                                .size(LabelSize::XSmall)
+                                .color(if overdue && !task.is_completed() { Color::Error } else { Color::Accent }),
+                        )
+                    })
+                    .when_some(horizon, |el, (label, past)| {
+                        let (fg, bg, border) =
+                            task_rows::horizon_badge_style(past, task.is_closed(), &theme);
+                        el.child(
+                            div()
+                                .flex_none()
+                                .px(px(6.))
+                                .py(px(1.))
+                                .rounded(px(4.))
+                                .bg(bg)
+                                .border_1()
+                                .border_color(border)
+                                .child(
                                     Label::new(label)
                                         .size(LabelSize::XSmall)
-                                        .color(if overdue && !task.is_completed() { Color::Error } else { Color::Accent }),
-                                )
-                            })
-                            .when_some(horizon, |el, (label, past)| {
-                                let (fg, bg, border) =
-                                    task_rows::horizon_badge_style(past, task.is_closed(), &theme);
-                                el.child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .py(px(1.))
-                                        .rounded(px(4.))
-                                        .bg(bg)
-                                        .border_1()
-                                        .border_color(border)
-                                        .child(
-                                            Label::new(label)
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Custom(fg)),
-                                        ),
-                                )
-                            })
-                            .when_some(deadline, |el, (label, tone, _)| {
-                                let color = match tone {
-                                    task_rows::DeadlineTone::Error => Color::Error,
-                                    task_rows::DeadlineTone::Warning => Color::Warning,
-                                    task_rows::DeadlineTone::Muted => Color::Muted,
-                                };
-                                el.child(
-                                    h_flex()
-                                        .flex_none()
-                                        .gap_0p5()
-                                        .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(color))
-                                        .child(Label::new(label).size(LabelSize::XSmall).color(color)),
-                                )
-                            })
-                            .child(div().min_w_0().child(Label::new(list_label).size(LabelSize::XSmall).color(Color::Muted).truncate()))
+                                        .color(Color::Custom(fg)),
+                                ),
+                        )
+                    })
+                    .when_some(deadline, |el, (label, tone, _)| {
+                        let color = match tone {
+                            task_rows::DeadlineTone::Error => Color::Error,
+                            task_rows::DeadlineTone::Warning => Color::Warning,
+                            task_rows::DeadlineTone::Muted => Color::Muted,
+                        };
+                        el.child(
+                            h_flex()
+                                .flex_none()
+                                .gap_0p5()
+                                .child(Icon::new(IconName::Target).size(IconSize::XSmall).color(color))
+                                .child(Label::new(label).size(LabelSize::XSmall).color(color)),
+                        )
+                    })
+                    .child(div().min_w_0().child(Label::new(list_label).size(LabelSize::XSmall).color(Color::Muted).truncate()))
                 };
                 let indent = if touch { px(26.) } else { px(22.) };
                 v_flex()
                     .id(SharedString::from(format!("search-task-{id}")))
                     .test_id(move || format!("search-task-{id}"))
                     .when(touch, |el| el.min_h(ui::adaptive::TOUCH_TARGET).justify_center().gap_0p5())
+                    .relative()
+                    .child(ui::TouchHighlight::new(("search-task-press", id.as_u128() as u64)))
                     .w_full()
                     .px_2()
                     .py_1()
@@ -1340,6 +1341,7 @@ impl Render for SearchModal {
                 .flex_none()
                 .h(touch_size(px(24.), cx))
                 .cursor_pointer()
+                .when(touch, |el| el.active(|style| style.opacity(0.7)))
                 .child(pill)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let next = if this.filter == filter { Filter::All } else { filter };
