@@ -490,7 +490,7 @@ fn project_tabs_empty_search_shows_shortcuts_without_overriding_typed_results(cx
     assert_eq!(*opened.borrow(), [recent, task.id]);
 }
 
-#[cfg(not(windows))]
+#[cfg(all(debug_assertions, not(windows)))]
 #[gpui::test]
 fn a_phone_filters_from_sheets_and_opens_a_tapped_result(cx: &mut gpui::TestAppContext) {
     fn tap(id: &str, cx: &mut gpui::VisualTestContext) {

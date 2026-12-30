@@ -329,14 +329,14 @@ fn custom_period_and_template_inputs_close_on_escape_and_restore_focus(cx: &mut 
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(all(debug_assertions, not(windows)))]
 fn tap(id: &'static str, cx: &mut gpui::VisualTestContext) {
     let position = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} isn't on screen")).center();
     cx.simulate_click(position, gpui::Modifiers::default());
     cx.run_until_parked();
 }
 
-#[cfg(not(windows))]
+#[cfg(all(debug_assertions, not(windows)))]
 #[gpui::test]
 fn a_finger_edits_the_report_with_a_button_and_opens_options_from_the_row(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {

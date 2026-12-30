@@ -6,7 +6,7 @@
 
 mod column;
 mod compact;
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod compact_tests;
 mod drawer;
 mod mutations;
