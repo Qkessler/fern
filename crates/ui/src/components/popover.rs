@@ -4,7 +4,7 @@ use gpui::{
 };
 use theme::ActiveTheme;
 
-use crate::{BottomSheet, adaptive};
+use crate::{BottomSheet, TestId as _, adaptive};
 
 /// The frame of a popover menu. Build the content with children, then attach it with
 /// [`PopoverAttachment`].
@@ -127,6 +127,7 @@ impl RenderOnce for PopoverAttachment {
             PopoverAnchor::Parent(placement) => placement,
             PopoverAnchor::Point(position) => {
                 let panel = crate::motion::appear("context-menu", div().relative()
+                    .test_id(|| "context-menu".to_owned())
                     .child(crate::motion::panel_edge(0., -3.)).child(self.content), 0., -3.);
                 return deferred(
                     anchored().position(position).snap_to_window_with_margin(px(Self::MARGIN)).child(panel),

@@ -218,22 +218,25 @@ export class FernPage {
     const center = [visible.x + visible.width / 2, visible.y + visible.height / 2];
     if (!this.touch) return this.page.mouse.click(...center);
     // A frame can take seconds on a slow machine. Fern then takes a tap for a long press.
-    const hadSheet = await this.showsSheet();
+    const hadMenu = await this.shownMenu();
     while ((await this.touchAt(center)) >= FERN_LONG_PRESS_MS) {
       await this.page.waitForTimeout(SETTLE_MS);
-      if (!hadSheet && (await this.showsSheet())) await this.closeSheet();
+      if (!hadMenu) await this.closeMenu();
     }
   }
 
-  async showsSheet() {
-    return (await this.visibleIds()).includes("bottom-sheet");
+  /** The menu a long press opens: a sheet on a phone, a popover on a larger screen. */
+  async shownMenu() {
+    return (await this.visibleIds()).find((id) => id === "bottom-sheet" || id === "context-menu");
   }
 
   /** Closes the menu a long press opened, which would take the next tap. */
-  async closeSheet() {
+  async closeMenu() {
     const above = [this.page.viewportSize().width / 2, 20];
-    while (await this.showsSheet()) {
-      await this.touchAt(above);
+    const corner = [1, 1];
+    let menu;
+    while ((menu = await this.shownMenu())) {
+      await this.touchAt(menu === "bottom-sheet" ? above : corner);
       await this.page.waitForTimeout(SETTLE_MS);
     }
   }
