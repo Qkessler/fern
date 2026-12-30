@@ -208,6 +208,29 @@ fn a_long_press_opens_the_task_menu_as_a_sheet(cx: &mut TestAppContext) {
     assert!(!screen.shown("bottom-sheet"));
 }
 
+fn height_of_a_quick_date(size: (f32, f32), input: InputMode, cx: &mut TestAppContext) -> Pixels {
+    let mut screen = screen(size, input, cx);
+    if input == InputMode::Touch {
+        screen.tap("floating-add");
+    }
+    screen.update(|view, _, cx| {
+        view.quick_add.date_month = Some(crate::calendar::month_start(TodoView::today()));
+        cx.notify();
+    });
+    screen.bounds("add-date-tomorrow").unwrap().size.height
+}
+
+#[gpui::test]
+fn the_icons_of_the_date_sheet_have_words_for_a_finger(cx: &mut TestAppContext) {
+    let height = height_of_a_quick_date(PHONE, InputMode::Touch, cx);
+    assert!(height > TOUCH_TARGET, "{height:?} has room for an icon and its word");
+}
+
+#[gpui::test]
+fn the_icons_of_the_date_popover_stay_small_for_a_mouse(cx: &mut TestAppContext) {
+    assert_eq!(height_of_a_quick_date(DESKTOP, InputMode::Mouse, cx), px(30.));
+}
+
 #[gpui::test]
 fn a_habits_menu_is_a_sheet_on_a_phone_and_stays_inside_a_desktop_window(cx: &mut TestAppContext) {
     let mut screen = screen(PHONE, InputMode::Touch, cx);

@@ -275,8 +275,10 @@ impl TodoView {
         let quick = |id: &'static str, icon: IconName, tip: &'static str, date: NaiveDate| {
             div()
                 .id(id)
+                .test_id(|| id.to_owned())
                 .flex_1()
-                .h(touch_size(px(30.), cx))
+                .min_w_0()
+                .h(task_ui::icon_choice::choice_height(px(30.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -284,7 +286,7 @@ impl TodoView {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.colors().element_hover))
                 .tooltip(Tooltip::text(tip))
-                .child(Icon::new(icon).size(IconSize::Large))
+                .child(task_ui::icon_choice::icon_choice(Icon::new(icon).size(IconSize::Large), tip, cx))
                 .on_click(cx.listener(pick(Some(date))))
         };
         let entity_shift = cx.entity();

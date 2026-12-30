@@ -556,7 +556,7 @@ impl TodoView {
                 };
                 cx.notify();
             }));
-        div().relative().child(button).when_some(self.quick_add.date_month, |el, month| {
+        div().relative().test_id(|| "add-date".to_owned()).child(button).when_some(self.quick_add.date_month, |el, month| {
             el.child(PopoverAttachment::new(placement, self.render_add_date(month, window, strings, cx)))
         })
     }

@@ -6,6 +6,7 @@ use ui::popover;
 use crate::calendar;
 use crate::due_picker::{self, CustomReminder, DueDraft, DueMenu, DueTab, RangeField, ReminderUnit};
 use crate::i18n::{self, Strings};
+use crate::icon_choice::{choice_height, icon_choice};
 use crate::task_rows;
 
 use super::{TaskDetail, check_mark};
@@ -118,8 +119,10 @@ impl TaskDetail {
         let quick = |id: &'static str, icon: IconName, tip: &'static str, date: NaiveDate, cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .test_id(|| id.to_owned())
                 .flex_1()
-                .h(touch_size(px(32.), cx))
+                .min_w_0()
+                .h(choice_height(px(32.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -127,7 +130,7 @@ impl TaskDetail {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.colors().element_hover))
                 .tooltip(Tooltip::text(tip))
-                .child(Icon::new(icon).size(IconSize::XLarge))
+                .child(icon_choice(Icon::new(icon).size(IconSize::XLarge), tip, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.update_draft(cx, |d| d.pick_date(date))))
         };
 
@@ -495,7 +498,8 @@ impl TaskDetail {
                     div()
                         .id(id)
                         .flex_1()
-                        .h(touch_size(px(28.), cx))
+                        .min_w_0()
+                        .h(choice_height(px(28.), cx))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -503,7 +507,7 @@ impl TaskDetail {
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.colors().element_hover))
                         .tooltip(Tooltip::text(tip))
-                        .child(Icon::new(icon).size(IconSize::Large))
+                        .child(icon_choice(Icon::new(icon).size(IconSize::Large), tip, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_draft(cx, |d| d.pick_deadline(Some(date), Local::now().date_naive()));
                         }))
@@ -832,9 +836,10 @@ impl TaskDetail {
         let quick = |id: &'static str, icon: IconName, tip: &'static str, date: NaiveDate, cx: &mut Context<Self>| {
             div()
                 .id(id)
-                .debug_selector(move || id.to_owned())
+                .test_id(move || id.to_owned())
                 .flex_1()
-                .h(touch_size(px(30.), cx))
+                .min_w_0()
+                .h(choice_height(px(30.), cx))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -842,7 +847,7 @@ impl TaskDetail {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.colors().element_hover))
                 .tooltip(Tooltip::text(tip))
-                .child(Icon::new(icon).size(IconSize::XLarge))
+                .child(icon_choice(Icon::new(icon).size(IconSize::XLarge), tip, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.session.deadline_draft = Some((Some(date), calendar::month_start(date)));
                     cx.notify();

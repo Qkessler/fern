@@ -1,5 +1,6 @@
 pub mod drag;
 pub mod due_picker;
+pub mod icon_choice;
 pub mod list_dialog;
 pub mod lists_panel;
 mod picker_tree;

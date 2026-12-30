@@ -11,6 +11,7 @@ use ui::prelude::*;
 use ui::{Divider, SubmenuItem, popover};
 
 use crate::i18n::Strings;
+use crate::icon_choice::{choice_height, icon_choice};
 use crate::tag_picker::{TagMenuHost, TagSubmenu};
 use crate::task_rows;
 
@@ -151,10 +152,12 @@ pub fn render<V: TagMenuHost>(
     }
     let theme = cx.theme().clone();
     let heading = |label: &'static str| div().px_2().pt_1().child(Label::new(label).size(LabelSize::XSmall).color(Color::Muted));
-    let icon_button = |id: SharedString, icon: IconName, color: Color, selected: bool| {
+    let touch = ui::InputMode::of(cx).is_touch();
+    let icon_button = |id: SharedString, icon: IconName, words: &'static str, color: Color, selected: bool| {
         div()
-            .id(id)
-            .size(touch_size(px(30.), cx))
+            .id(id.clone())
+            .test_id(move || id.to_string())
+            .map(|el| if touch { el.h(choice_height(px(30.), cx)) } else { el.size(px(30.)) })
             .flex()
             .items_center()
             .justify_center()
@@ -162,7 +165,7 @@ pub fn render<V: TagMenuHost>(
             .cursor_pointer()
             .when(selected, |el| el.bg(theme.colors().element_selected))
             .hover(|s| s.bg(theme.colors().element_hover))
-            .child(Icon::new(icon).color(color))
+            .child(icon_choice(Icon::new(icon).color(color), words, cx))
     };
     // As the original's: Today, Tomorrow, Next Week, then Skip the Recurrence for a repeating
     // task, Custom (the date popover), and Clear for a dated one; each with its tooltip.
@@ -175,9 +178,9 @@ pub fn render<V: TagMenuHost>(
         Some((IconName::CalendarDays, strings.custom_date, MenuAction::Due(None))),
         dated.then_some((IconName::CalendarX, strings.clear, MenuAction::ClearDate)),
     ];
-    let date_row = h_flex().px_1().justify_between().children(dates.into_iter().flatten().enumerate().map(|(i, (icon, tip, action))| {
-        icon_button(SharedString::from(format!("task-menu-date-{i}")), icon, Color::Icon, false)
-            .test_id(|| format!("task-menu-date-{i}"))
+    let date_row = h_flex().px_1().map(|el| if touch { el.flex_wrap() } else { el.justify_between() }).children(dates.into_iter().flatten().enumerate().map(|(i, (icon, tip, action))| {
+        icon_button(SharedString::from(format!("task-menu-date-{i}")), icon, tip, Color::Icon, false)
+            .when(touch, |el| el.w(gpui::relative(1. / 3.)))
             .tooltip(ui::Tooltip::text(tip))
             .on_click(on_click(&act, action, cx))
     }));
@@ -261,7 +264,8 @@ pub fn render<V: TagMenuHost>(
         ]
         .map(|(priority, tip)| {
             let color = task_rows::priority_color(priority, &theme).map_or(Color::Muted, Color::Custom);
-            icon_button(SharedString::from(format!("task-menu-priority-{}", priority.to_i64())), task_rows::priority_icon(priority), color, task.priority == priority)
+            icon_button(SharedString::from(format!("task-menu-priority-{}", priority.to_i64())), task_rows::priority_icon(priority), tip, color, task.priority == priority)
+                .when(touch, |el| el.flex_1().min_w_0())
                 .role(gpui::Role::Button)
                 .aria_label(tip)
                 .tooltip(ui::Tooltip::text(tip))
@@ -432,7 +436,7 @@ pub fn render<V: TagMenuHost>(
             cx,
         ));
     ui::scrollable_popover("task-context-items", items, None, cx)
-        .min_w(px(196.))
+        .min_w(px(if touch { 340. } else { 196. }))
         .on_mouse_down_out(close)
         .into_any_element()
 }
