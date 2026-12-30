@@ -345,7 +345,7 @@ impl SummaryView {
         let start = field(strings.summary_start, first, cx);
         let end = field(strings.summary_end, last, cx);
         window.focus(&start.focus_handle(cx), cx);
-        crate::touch_keyboard::request(window, cx);
+        self.request_keyboard(window, cx);
         self.menu = None;
         self.custom = Some((start, end));
         cx.notify();
@@ -371,7 +371,7 @@ impl SummaryView {
         })
         .detach();
         window.focus(&input.focus_handle(cx), cx);
-        crate::touch_keyboard::request(window, cx);
+        self.request_keyboard(window, cx);
         self.naming = Some(input);
         cx.notify();
     }
@@ -466,6 +466,12 @@ impl SummaryView {
         }));
     }
 
+    fn request_keyboard(&self, window: &Window, cx: &App) {
+        if InputMode::of(cx).is_touch() {
+            crate::touch_keyboard::request(window, cx);
+        }
+    }
+
     fn send_email(&mut self, cx: &mut Context<Self>) {
         let (_, _, mail) = self.export_snapshot(cx);
         cx.open_url(&mail);
@@ -541,7 +547,7 @@ impl SummaryView {
             }
             if let Some(editor) = &self.editor {
                 window.focus(&editor.focus_handle(cx), cx);
-                crate::touch_keyboard::request(window, cx);
+                self.request_keyboard(window, cx);
             }
             self.editing = true;
         }

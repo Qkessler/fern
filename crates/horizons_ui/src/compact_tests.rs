@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use fern_core::{Horizon, Id, Store};
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+    Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
     px, size,
 };
 use ui::InputMode;
@@ -106,4 +106,16 @@ fn a_tablet_keeps_the_columns_with_room_for_a_finger(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(390.), px(844.)));
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |view, _| (view.shown.slot, view.shown.offset)), (HorizonSlot::Month, 2));
+}
+
+#[gpui::test]
+fn a_tap_at_the_edge_of_the_add_field_keeps_typing_in_it(cx: &mut TestAppContext) {
+    let (_, _, view, cx) = view_with_goal(390., cx);
+    tap("horizons-floating-add", cx);
+    view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle(cx), cx));
+    let field = cx.debug_bounds("horizons-add-field").unwrap();
+    let edge = gpui::point(field.center().x, field.top() + px(4.));
+    cx.simulate_click(edge, Modifiers::default());
+    cx.simulate_input("Pack");
+    view.read_with(cx, |view, cx| assert_eq!(view.inline_add.as_ref().unwrap().1.read(cx).text(), "Pack"));
 }

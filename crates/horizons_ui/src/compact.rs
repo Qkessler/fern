@@ -287,6 +287,9 @@ impl HorizonsView {
             .gap_2()
             .child(
                 h_flex()
+                    .id("horizons-add-field")
+                    .test_id(|| "horizons-add-field".to_owned())
+                    .on_click(desktop_common::touch_keyboard::focus_on_click(input))
                     .flex_1()
                     .min_w_0()
                     .h(touch_size(px(36.), cx))

@@ -2,9 +2,10 @@
 //! and GPUI's `request_virtual_keyboard` does nothing there, so a text input asks for it here
 //! when it is tapped with a finger or a pen. Elsewhere these calls do nothing.
 
-use gpui::{App, FocusHandle, Window};
+use gpui::{App, ClickEvent, Entity, FocusHandle, Focusable as _, Window};
+use ui::InputMode;
 
-use crate::text_input::native_field;
+use crate::text_input::{TextInput, native_field};
 
 /// Asks for the on-screen keyboard for the focused input. A real field brings its own.
 pub fn request(window: &Window, cx: &App) {
@@ -17,6 +18,17 @@ pub fn request(window: &Window, cx: &App) {
 pub fn dismiss(window: &Window, cx: &App) {
     if !native_field::enabled(cx) {
         window.dismiss_virtual_keyboard();
+    }
+}
+
+/// For a click on the box around a field: the text itself answers one only as far as its lines reach.
+pub fn focus_on_click(input: &Entity<TextInput>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let input = input.clone();
+    move |_, window, cx| {
+        window.focus(&input.focus_handle(cx), cx);
+        if InputMode::of(cx).is_touch() {
+            request(window, cx);
+        }
     }
 }
 

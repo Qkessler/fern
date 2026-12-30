@@ -697,7 +697,10 @@ impl SearchModal {
                         .into_any_element(),
                 );
                 if self.custom_open {
-                    let field = |input: Entity<TextInput>| h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(theme.colors().element_hover).child(input);
+                    let field = |input: Entity<TextInput>| h_flex()
+                        .id(("search-date-field", input.entity_id()))
+                        .on_click(desktop_common::touch_keyboard::focus_on_click(&input))
+                        .h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(theme.colors().element_hover).child(input);
                     items.push(
                         v_flex()
                             .px_2()
@@ -1542,7 +1545,9 @@ impl Render for SearchModal {
                     .h(touch_size(px(36.), cx))
                     .child(Icon::new(IconName::Search).size(IconSize::Large))
                     .child(
-                        div().flex_1().min_w_0().text_size(if touch { px(16.) } else { px(15.) })
+                        h_flex().flex_1().h_full().min_w_0().text_size(if touch { px(16.) } else { px(15.) })
+                            .id("search-field")
+                            .on_click(desktop_common::touch_keyboard::focus_on_click(&self.input))
                             .test_id(|| "search-input".to_owned())
                             .when(self.menu.is_none(), |el| el
                                 .capture_action(cx.listener(|this, _: &crate::text_input::Up, _, cx| {
@@ -1553,7 +1558,7 @@ impl Render for SearchModal {
                                     this.move_selection(1, cx);
                                     cx.stop_propagation();
                                 })))
-                            .child(self.input.clone()),
+                            .child(div().flex_1().min_w_0().child(self.input.clone())),
                     )
                     // As the original's: a round clear button once something is typed.
                     .when(has_query, |el| {

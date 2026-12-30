@@ -197,7 +197,16 @@ impl SummaryView {
                 v_flex()
                     .gap_1p5()
                     .child(Label::new(strings.summary_template_hint).size(LabelSize::XSmall).color(Color::Muted))
-                    .child(h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(surface).child(input.clone()))
+                    .child(
+                        h_flex()
+                            .id("template-name")
+                            .on_click(crate::touch_keyboard::focus_on_click(&input))
+                            .h(touch_size(px(28.), cx))
+                            .px_2()
+                            .rounded(px(6.))
+                            .bg(surface)
+                            .child(input.clone()),
+                    )
                     .child(
                         h_flex()
                             .gap_2()
@@ -514,7 +523,14 @@ impl SummaryView {
                     .child(self.row(strings.summary_date, period_label(options.period, today, week_start, strings), Menu::Period, periods, window, cx))
                     .children(self.custom.clone().map(|(start, end)| {
                         let field = |input: Entity<TextInput>| {
-                            h_flex().h(touch_size(px(28.), cx)).px_2().rounded(px(6.)).bg(input_bg).child(input)
+                            h_flex()
+                                .id(("summary-date-field", input.entity_id()))
+                                .on_click(crate::touch_keyboard::focus_on_click(&input))
+                                .h(touch_size(px(28.), cx))
+                                .px_2()
+                                .rounded(px(6.))
+                                .bg(input_bg)
+                                .child(input)
                         };
                         v_flex()
                             .mx_3()

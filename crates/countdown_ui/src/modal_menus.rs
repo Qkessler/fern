@@ -120,7 +120,15 @@ impl CountdownView {
                         .rounded(px(6.))
                         .border_1()
                         .border_color(border)
-                        .child(div().flex_1().min_w_0().child(input.clone()))
+                        .child(
+                            h_flex()
+                                .id(("countdown-date-text", field as usize))
+                                .on_click(desktop_common::touch_keyboard::focus_on_click(input))
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .child(input.clone()),
+                        )
                         .child(
                             div()
                                 .test_id(move || format!("{}-toggle", field.id()))

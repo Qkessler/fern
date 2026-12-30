@@ -851,7 +851,9 @@ impl LifeClockView {
                                 )
                                 .child(
                                     div()
+                                        .id(selector)
                                         .test_id(move || selector.to_owned())
+                                        .on_click(desktop_common::touch_keyboard::focus_on_click(&input))
                                         .h(touch_size(px(28.), cx))
                                         .px_2()
                                         .flex()
