@@ -214,6 +214,7 @@ impl HorizonsView {
                     .flex_none()
                     .h(touch_size(px(32.), cx))
                     .cursor_pointer()
+                    .when(is_touch(cx), |el| el.active(|style| style.opacity(0.7)))
                     .child(pill)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_period(slot, 0, cx)))
             }))
@@ -402,6 +403,7 @@ impl HorizonsView {
         popover(cx)
             .test_id(|| "horizons-task-menu".to_owned())
             .min_w(px(240.))
+            .max_w(px(360.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.task_menu = None;

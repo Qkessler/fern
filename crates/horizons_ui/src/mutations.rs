@@ -4,7 +4,7 @@
 
 use desktop_common::data_version::data_changed;
 use desktop_common::task_ops;
-use desktop_common::text_input::{Cancelled, Mode, Submitted, TextInput};
+use desktop_common::text_input::{Cancelled, Changed, Mode, Submitted, TextInput};
 use desktop_common::undo::UndoAction;
 use fern_core::store::{ScheduleChange, ScheduleTarget};
 use fern_core::{Id, Store, Task, TaskDraft};
@@ -225,7 +225,15 @@ impl HorizonsView {
     ) {
         let strings = i18n::t(cx);
         let input = cx.new(|cx| TextInput::new(Mode::SingleLine, strings.horizons_add_placeholder, cx));
-        let subs = vec![
+        let mut subs = Vec::new();
+        if self.uses_sheets(cx) {
+            let unsent = self.unsent_add.clone();
+            input.update(cx, |input, cx| input.set_text(unsent, cx));
+            subs.push(cx.subscribe(&input, |this, input, _: &Changed, cx| {
+                this.unsent_add = input.read(cx).text().to_owned();
+            }));
+        }
+        subs.extend([
             cx.subscribe_in(&input, window, move |this, input_entity, ev: &Submitted, window, cx| {
                 this.submit_inline_add(target, &ev.0, input_entity, window, cx);
             }),
@@ -234,7 +242,7 @@ impl HorizonsView {
                 window.focus(&this.focus_handle, cx);
                 cx.notify();
             }),
-        ];
+        ]);
         window.focus(&input.focus_handle(cx), cx);
         if is_touch(cx) {
             desktop_common::touch_keyboard::request(window, cx);
@@ -284,6 +292,7 @@ impl HorizonsView {
 
         if self.store.create_task(draft, false).is_ok() {
             input.update(cx, |i, cx| i.set_text("", cx));
+            self.unsent_add.clear();
             window.focus(&input.focus_handle(cx), cx);
             data_changed(cx.entity_id(), cx);
             self.reload(cx);

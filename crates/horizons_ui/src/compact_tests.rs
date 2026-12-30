@@ -119,3 +119,16 @@ fn a_tap_at_the_edge_of_the_add_field_keeps_typing_in_it(cx: &mut TestAppContext
     cx.simulate_input("Pack");
     view.read_with(cx, |view, cx| assert_eq!(view.inline_add.as_ref().unwrap().1.read(cx).text(), "Pack"));
 }
+
+#[gpui::test]
+fn closing_the_add_sheet_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let (store, _, view, cx) = view_with_goal(390., cx);
+    tap("horizons-floating-add", cx);
+    cx.simulate_input("Buy rope");
+    view.update_in(cx, |view, window, cx| assert!(view.dismiss_transient(window, cx)));
+    cx.run_until_parked();
+    tap("horizons-floating-add", cx);
+    tap("horizons-add-submit", cx);
+    assert!(store.tasks().unwrap().iter().any(|task| task.title == "Buy rope"));
+    view.read_with(cx, |view, _| assert!(view.unsent_add.is_empty()));
+}

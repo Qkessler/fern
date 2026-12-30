@@ -128,6 +128,8 @@ pub struct HorizonsView {
     // Transient UI state.
     pub(crate) collapsed_rollovers: HashSet<String>,
     pub(crate) inline_add: Option<(ColumnTarget, Entity<TextInput>, Vec<Subscription>)>,
+    /// What was typed for a goal when a finger closed the add sheet. It is there again when it opens.
+    pub(crate) unsent_add: String,
     pub(crate) active_popover: Option<ActivePopover>,
 
     // Filters.
@@ -260,6 +262,7 @@ impl HorizonsView {
             prompt_index: 0,
             collapsed_rollovers: HashSet::new(),
             inline_add: None,
+            unsent_add: String::new(),
             active_popover: None,
             filter_board: None,
             filter_tag: None,

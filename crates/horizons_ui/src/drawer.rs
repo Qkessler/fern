@@ -191,7 +191,7 @@ impl HorizonsView {
                 .test_id(move || format!("horizons-chip-{key}"))
                 .px(px(8.))
                 .py(px(3.))
-                    .when(touch, |el| el.flex_none().h(ui::adaptive::TOUCH_TARGET).px_3().flex().items_center())
+                .when(touch, |el| el.flex_none().h(ui::adaptive::TOUCH_TARGET).px_3().flex().items_center())
                 .rounded(px(5.))
                 .border_1()
                 .cursor_pointer()
@@ -341,7 +341,7 @@ impl HorizonsView {
         let caption = if touch { LabelSize::Small } else { LabelSize::XSmall };
         let row = if touch { LabelSize::Default } else { LabelSize::Small };
         let content = v_flex()
-            .map(|el| if self.compact { el.w_full() } else { el.w(px(if touch { 320. } else { 252. })) })
+            .map(|el| if self.uses_sheets(cx) { el.w_full() } else { el.w(px(if touch { 320. } else { 252. })) })
             .gap(px(10.))
             .p(px(6.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -596,7 +596,7 @@ impl HorizonsView {
         let caption = if touch { LabelSize::Small } else { LabelSize::XSmall };
         let row = if touch { LabelSize::Default } else { LabelSize::Small };
         let content = v_flex()
-            .map(|el| if self.compact { el.w_full() } else { el.w(px(if touch { 320. } else { 260. })) })
+            .map(|el| if self.uses_sheets(cx) { el.w_full() } else { el.w(px(if touch { 320. } else { 260. })) })
             .gap(px(8.))
             .p(px(6.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

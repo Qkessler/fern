@@ -827,6 +827,7 @@ impl HorizonsView {
                         .id(SharedString::from(format!("rollover-item-{task_id}")))
                         .test_id(move || format!("rollover-item-{task_id}"))
                         .group(group.clone())
+                        .relative()
                         .w_full()
                         .items_start()
                         .gap(px(if touch { 10. } else { 5. }))
@@ -838,6 +839,18 @@ impl HorizonsView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_task(task_id, window, cx);
                         }))
+                        .when(touch, |el| {
+                            el.child(ui::TouchHighlight::new(("rollover-press", task_id.as_u128() as u64))).on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_task_menu(task_id, cx);
+                                }),
+                            )
+                        })
+                        .when(self.task_menu == Some(task_id), |el| {
+                            el.child(PopoverAttachment::new(Placement::BelowLeft, self.render_task_menu(task, Self::today(), cx)))
+                        })
                         .child(
                             div().flex_none().pt(px(2.)).child(
                                 Checkbox::new(SharedString::from(format!("rollover-cb-{task_id}")))
