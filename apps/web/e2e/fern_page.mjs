@@ -9,6 +9,7 @@ const MIN_COLORS = 16;
 const LONG_PRESS_MS = 800;
 const FERN_LONG_PRESS_MS = 500;
 const SETTLE_MS = 500;
+const STILL_MS = 100;
 
 /** Fern in one browser page. Targets are found by the ids given to `ui::TestId::test_id`. */
 export class FernPage {
@@ -199,10 +200,21 @@ export class FernPage {
     return this.waitUntil(`"${id}" to go away`, async () => !(await this.visibleIds()).includes(id));
   }
 
+  /** Waits until the element stops moving, as a sheet does that slides in. */
+  async stillElement(id) {
+    let before = await this.element(id);
+    while (true) {
+      await this.page.waitForTimeout(STILL_MS);
+      // A slow machine may not have drawn anything new since.
+      await this.page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+      const now = await this.element(id);
+      if (now.visible.x === before.visible.x && now.visible.y === before.visible.y) return now;
+      before = now;
+    }
+  }
+
   async tap(id) {
-    // What the last change enabled or moved answers a tap only once it is drawn.
-    await this.page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
-    const { visible } = await this.element(id);
+    const { visible } = await this.stillElement(id);
     const center = [visible.x + visible.width / 2, visible.y + visible.height / 2];
     if (!this.touch) return this.page.mouse.click(...center);
     // A frame can take seconds on a slow machine. Fern then takes a tap for a long press.
@@ -249,7 +261,7 @@ export class FernPage {
 
   /** Holds a finger on the element, or right-clicks it, to open its menu. */
   async openMenu(id) {
-    const { visible } = await this.element(id);
+    const { visible } = await this.stillElement(id);
     const [x, y] = [visible.x + visible.width / 2, visible.y + visible.height / 2];
     if (!this.touch) return this.page.mouse.click(x, y, { button: "right" });
     const devtools = await this.page.context().newCDPSession(this.page);

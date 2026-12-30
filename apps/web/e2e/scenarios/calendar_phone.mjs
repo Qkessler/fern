@@ -47,7 +47,7 @@ export async function run({ fern, screenshot }) {
   await fern.setKeyboardHeight(KEYBOARD_HEIGHT);
   await fern.type(ADDED);
   await settle();
-  const button = await fern.element("calendar-task-editor-add");
+  const button = await fern.stillElement("calendar-task-editor-add");
   assert.ok(button.bounds.y + button.bounds.height <= height - KEYBOARD_HEIGHT, "the keyboard covers no part of the sheet");
   await screenshot("add");
   await fern.tap("calendar-task-editor-add");
