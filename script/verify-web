@@ -19,6 +19,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The scenarios, the seed and the browser all work with today's date. Here it is always about eight
+# in the evening, so that no run crosses midnight. POSIX turns the sign of such a zone around.
+offset=$((20 - 10#$(date -u +%H)))
+if [ "$offset" -gt 14 ]; then offset=$((offset - 24)); fi
+TZ="$(printf 'Etc/GMT%+d' $((-offset)))"
+export TZ
+
 mkdir -p "$work"
 if $build; then
   "$root/script/web-build" --test-hooks --out "$work/dist"
