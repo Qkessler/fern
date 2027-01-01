@@ -2361,6 +2361,7 @@ fn day_and_week_views_drag_tasks_to_specific_hours_and_back_to_all_day(cx: &mut 
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut cal = CalendarView::new(store.clone(), window, cx);
+        cal.month = calendar::month_start(day);
         cal.anchor = day;
         cal.set_mode(CalendarMode::Day, cx);
         cal.arrange = Some(0);
