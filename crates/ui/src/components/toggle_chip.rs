@@ -112,7 +112,7 @@ impl RenderOnce for ToggleChip {
             .id(self.id)
             .flex_none()
             .max_w_full()
-            .min_h(px(28.))
+            .min_h(crate::adaptive::touch_size(px(28.), cx))
             .px_2p5()
             .py_1()
             .gap_1p5()
