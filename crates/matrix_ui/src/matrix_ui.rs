@@ -3,6 +3,11 @@
 //! cross-quadrant DnD, floating task detail card, context menu, and keyboard navigation.
 
 mod edit_dialog;
+#[path = "matrix_ui/compact.rs"]
+mod compact;
+#[cfg(test)]
+#[path = "matrix_ui/compact_tests.rs"]
+mod compact_tests;
 #[path = "matrix_ui/dialogs.rs"]
 mod dialogs;
 #[path = "matrix_ui/quadrant.rs"]
@@ -26,11 +31,12 @@ use fern_core::matrix::{
 };
 use fern_core::{Id, Kind, List, Preferences, Store, Task, TaskDraft};
 use fern_i18n::{self as i18n, Strings};
-use gpui::{Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Point};
+use gpui::{Entity, EventEmitter, FocusHandle, Focusable, FontWeight};
+use desktop_common::undo::UndoAction;
 use task_ui::task_detail::{self, StartFocus, TaskDetail, TaskTextEdited, TaskTextField, TaskUpdated};
 use ui::prelude::*;
 
-use dialogs::MatrixNotice;
+use dialogs::{MatrixNotice, TaskMenu};
 use quadrant::{QuadrantCache, arrange_with_manual};
 pub use quadrant::{QuadrantView, arrange};
 
@@ -69,14 +75,17 @@ pub struct MatrixView {
     detail: Option<Entity<TaskDetail>>,
     detail_task: Option<Id>,
     /// Right-click task context menu.
-    task_menu: Option<(Id, Point<Pixels>)>,
+    task_menu: Option<TaskMenu>,
     menu_row: Option<u8>,
     menu: Option<usize>,
     pub(crate) editing: Option<(usize, QuadrantRule)>,
     pub(crate) name_input: Entity<TextInput>,
     pub(crate) emoji_picker_open: bool,
+    confirm_discard: bool,
     adding: Option<(usize, Entity<TextInput>)>,
     notice: Option<MatrixNotice>,
+    notice_timer: Option<gpui::Task<()>>,
+    compact: compact::CompactState,
     header_menu: bool,
     show_completed: bool,
     show_subtasks: bool,
@@ -144,8 +153,11 @@ impl MatrixView {
             editing: None,
             name_input,
             emoji_picker_open: false,
+            confirm_discard: false,
             adding: None,
             notice: None,
+            notice_timer: None,
+            compact: compact::CompactState::default(),
             header_menu: false,
             show_completed: false,
             show_subtasks: false,
@@ -354,11 +366,7 @@ impl MatrixView {
                 let store = self.store.clone();
                 let entity = cx.new(|cx| TaskDetail::new(store, window, cx));
                 cx.subscribe(&entity, |this, _, _: &TaskUpdated, cx| {
-                    desktop_common::data_version::data_changed_scoped(
-                        cx.entity_id(),
-                        desktop_common::data_version::DataScope::TASKS,
-                        cx,
-                    );
+                    this.tasks_changed(cx);
                     this.reload(cx);
                 })
                 .detach();
@@ -368,6 +376,10 @@ impl MatrixView {
                 .detach();
                 cx.subscribe_in(&entity, window, |this, _, task_detail::OpenTask(id), window, cx| {
                     this.open_detail_card(*id, window, cx);
+                })
+                .detach();
+                cx.subscribe(&entity, |this, _, task_detail::Undoable(action, label), cx| {
+                    this.offer_undo(action.clone(), label.clone(), cx);
                 })
                 .detach();
                 cx.subscribe(&entity, |_, _, StartFocus(id, title, stopwatch), cx| {
@@ -396,6 +408,10 @@ impl MatrixView {
     fn start_add(&mut self, quadrant: usize, window: &mut Window, cx: &mut Context<Self>) {
         let strings = i18n::t(cx);
         let input = cx.new(|cx| TextInput::new(Mode::SingleLine, strings.matrix_add_placeholder, cx).without_cancel());
+        if self.is_compact() && !self.compact.add_draft.is_empty() {
+            let draft = std::mem::take(&mut self.compact.add_draft);
+            input.update(cx, |input, cx| input.set_text(draft, cx));
+        }
         cx.subscribe(&input, |this, input, _: &desktop_common::text_input::Changed, cx| {
             let text = input.read(cx).text().to_owned();
             let list_names = fern_core::quick_add::list_match_candidates(&this.lists);
@@ -403,9 +419,11 @@ impl MatrixView {
                 &text, Local::now().date_naive(), &list_names, this.preferences.recognition, this.preferences.features.horizons,
             );
             input.update(cx, |input, cx| input.set_highlights(parsed.spans, cx));
+            cx.notify();
         })
         .detach();
         cx.subscribe_in(&input, window, move |this, input, Submitted(title), window, cx| {
+            let Some((quadrant, _)) = this.adding else { return };
             if title.trim().is_empty() {
                 return;
             }
@@ -459,7 +477,7 @@ impl MatrixView {
                             desktop_common::logging::log_error("matrix_ui", format!("failed to prepare matrix task: {err:#}"));
                             let _ = this.update(cx, |this, cx| {
                                 this.submitting_quadrant_task = false;
-                                this.notice = Some(MatrixNotice::Failed);
+                                this.show_notice(MatrixNotice::Failed, cx);
                                 cx.notify();
                             });
                             return;
@@ -511,17 +529,16 @@ impl MatrixView {
                         match this.store.create_task_with_parent(final_draft, top, parent_id) {
                             Ok(task) => {
                                 saved = true;
-                                desktop_common::data_version::data_changed_scoped(
-                                    cx.entity_id(),
-                                    desktop_common::data_version::DataScope::TASKS,
-                                    cx,
-                                );
+                                if this.compact.add_draft == submitted {
+                                    this.compact.add_draft.clear();
+                                }
+                                this.tasks_changed(cx);
                                 this.reload(cx);
-                                this.notice = this.destination_notice(quadrant, &task, today, i18n::t(cx));
+                                this.set_notice(this.destination_notice(quadrant, &task, today, i18n::t(cx)), cx);
                             }
                             Err(err) => {
                                 desktop_common::logging::log_error("matrix_ui", format!("failed to add the task: {err:#}"));
-                                this.notice = Some(MatrixNotice::Failed);
+                                this.show_notice(MatrixNotice::Failed, cx);
                                 cx.notify();
                             }
                         }
@@ -543,22 +560,17 @@ impl MatrixView {
                 Ok(task) => task,
                 Err(err) => {
                     desktop_common::logging::log_error("matrix_ui", format!("failed to add the task: {err:#}"));
-                    this.notice = Some(MatrixNotice::Failed);
-                    cx.notify();
+                    this.show_notice(MatrixNotice::Failed, cx);
                     return;
                 }
             };
             input.update(cx, |input, cx| input.clear(window, cx));
-            desktop_common::data_version::data_changed_scoped(
-                cx.entity_id(),
-                desktop_common::data_version::DataScope::TASKS,
-                cx,
-            );
+            this.tasks_changed(cx);
             this.reload(cx);
-            this.notice = this.destination_notice(quadrant, &task, today, i18n::t(cx));
+            this.set_notice(this.destination_notice(quadrant, &task, today, i18n::t(cx)), cx);
         })
         .detach();
-        window.focus(&input.focus_handle(cx), cx);
+        Self::focus_field(&input, window, cx);
         self.adding = Some((quadrant, input));
         self.notice = None;
         cx.notify();
@@ -680,6 +692,11 @@ impl MatrixView {
     }
 
     pub fn try_dismiss_transient(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let notice_floats = self.is_adapted(cx);
+        if std::mem::take(&mut self.confirm_discard) {
+            cx.notify();
+            return true;
+        }
         if self.confirm_delete_profile.take().is_some()
             || self.profile_editor.take().is_some()
             || std::mem::take(&mut self.profile_menu)
@@ -693,7 +710,7 @@ impl MatrixView {
             return true;
         }
         if self.editing.is_some() {
-            self.finish_edit(None, cx);
+            self.close_edit(cx);
         } else if let Some(detail) = self.detail.as_ref()
             && self.detail_task.is_some()
         {
@@ -706,8 +723,8 @@ impl MatrixView {
             return true;
         } else if self.menu.take().is_some()
             || std::mem::take(&mut self.header_menu)
-            || self.adding.take().is_some()
-            || self.notice.take().is_some()
+            || self.close_add(window, cx)
+            || (!notice_floats && self.notice.take().is_some())
         {
             cx.notify();
         } else {
@@ -739,14 +756,15 @@ impl MatrixView {
     }
 
     fn finish_toggle_complete(&mut self, task: &Task, done: bool, cx: &mut Context<Self>) {
-        if let Err(err) = desktop_common::task_ops::toggle_task_completion(
-            &self.store,
-            task,
-            done,
-            cx.entity_id(),
-            cx,
-        ) {
-            desktop_common::logging::log_error("matrix_ui", format!("failed to toggle completion: {err:#}"));
+        match desktop_common::task_ops::toggle_task_completion(&self.store, task, done, cx.entity_id(), cx) {
+            Ok(Some(action)) => {
+                let label = i18n::t(cx).undo_completed.replace("{title}", &task.title);
+                self.offer_undo(action, label, cx);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                desktop_common::logging::log_error("matrix_ui", format!("failed to toggle completion: {err:#}"));
+            }
         }
         self.reload(cx);
     }
@@ -807,6 +825,7 @@ impl MatrixView {
         if self.is_task_read_only(id) {
             return;
         }
+        let title = self.tasks.iter().find(|task| task.id == id).map(|task| task.title.clone()).unwrap_or_default();
         if let Err(err) = self.store.delete_task(id) {
             desktop_common::logging::log_error("matrix_ui", format!("failed to delete task: {err:#}"));
         } else {
@@ -816,11 +835,9 @@ impl MatrixView {
             if self.detail_task == Some(id) {
                 self.close_detail_card(cx);
             }
-            desktop_common::data_version::data_changed_scoped(
-                        cx.entity_id(),
-                        desktop_common::data_version::DataScope::TASKS,
-                        cx,
-                    );
+            self.tasks_changed(cx);
+            let label = i18n::t(cx).undo_deleted.replace("{title}", &title);
+            self.offer_undo(UndoAction::Restore(id), label, cx);
         }
         self.reload(cx);
     }
@@ -847,13 +864,11 @@ impl MatrixView {
         ) {
             DropOutcome::AlreadyMatches => {
                 if !task.is_completed() {
-                    self.notice = Some(MatrixNotice::AlreadyInQuadrant);
-                    cx.notify();
+                    self.show_notice(MatrixNotice::AlreadyInQuadrant, cx);
                 }
             }
             DropOutcome::Unsupported => {
-                self.notice = Some(MatrixNotice::DropUnsupported);
-                cx.notify();
+                self.show_notice(MatrixNotice::DropUnsupported, cx);
             }
             DropOutcome::Apply(patch) => {
                 let mut ok = true;
@@ -896,14 +911,11 @@ impl MatrixView {
                     }
                 }
                 if ok {
-                    self.notice = None;
-                    desktop_common::data_version::data_changed_scoped(
-                        cx.entity_id(),
-                        desktop_common::data_version::DataScope::TASKS,
-                        cx,
-                    );
+                    let moved = MatrixNotice::Moved(self.quadrant_title(quadrant, i18n::t(cx)).1);
+                    self.set_notice(self.is_adapted(cx).then_some(moved), cx);
+                    self.tasks_changed(cx);
                 } else {
-                    self.notice = Some(MatrixNotice::Failed);
+                    self.show_notice(MatrixNotice::Failed, cx);
                 }
                 self.reload(cx);
             }
@@ -927,21 +939,25 @@ impl MatrixView {
             self.drop_on(dragged_id, quadrant, cx);
             return;
         }
-        let mut order: Vec<Id> = self.cache[quadrant]
-            .groups
-            .iter()
-            .flat_map(|(_, tasks)| tasks.iter().map(|t| t.id))
-            .collect();
+        let mut order = self.open_order(quadrant);
         if let Some(from) = order.iter().position(|&id| id == dragged_id) {
             order.remove(from);
             let to = order.iter().position(|&id| id == target_id).unwrap_or(order.len());
             order.insert(to, dragged_id);
-            let encoded = order.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-            self.manual_order[quadrant] = order;
-            let _ = self.store.set_setting(&self.profile_setting_key(&format!("matrix_manual_order_{quadrant}")), &encoded);
-            self.rebuild_cache(cx);
-            cx.notify();
+            self.save_manual_order(quadrant, order, cx);
         }
+    }
+
+    fn open_order(&self, quadrant: usize) -> Vec<Id> {
+        self.cache[quadrant].groups.iter().flat_map(|(_, tasks)| tasks.iter().map(|task| task.id)).collect()
+    }
+
+    fn save_manual_order(&mut self, quadrant: usize, order: Vec<Id>, cx: &mut Context<Self>) {
+        let encoded = order.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        self.manual_order[quadrant] = order;
+        let _ = self.store.set_setting(&self.profile_setting_key(&format!("matrix_manual_order_{quadrant}")), &encoded);
+        self.rebuild_cache(cx);
+        cx.notify();
     }
 
     fn reset_manual_order(&mut self, quadrant: usize, cx: &mut Context<Self>) {
@@ -967,6 +983,11 @@ impl MatrixView {
         }
     }
 
+    fn tasks_changed(&self, cx: &mut Context<Self>) {
+        use desktop_common::data_version::{DataScope, data_changed_scoped};
+        data_changed_scoped(cx.entity_id(), DataScope::TASKS, cx);
+    }
+
     fn start_edit(&mut self, quadrant: usize, cx: &mut Context<Self>) {
         self.menu = None;
         self.emoji_picker_open = false;
@@ -979,6 +1000,7 @@ impl MatrixView {
 
     pub(crate) fn finish_edit(&mut self, save: Option<bool>, cx: &mut Context<Self>) {
         self.emoji_picker_open = false;
+        self.confirm_discard = false;
         if let (Some(save), Some((quadrant, mut rule))) = (save, self.editing.take()) {
             let result = if save {
                 let typed = self.name_input.read(cx).text().trim().to_owned();
@@ -1005,11 +1027,7 @@ impl MatrixView {
             if let Err(err) = result {
                 desktop_common::logging::log_error("matrix_ui", format!("failed to save the quadrant: {err:#}"));
             } else {
-                desktop_common::data_version::data_changed_scoped(
-                        cx.entity_id(),
-                        desktop_common::data_version::DataScope::TASKS,
-                        cx,
-                    );
+                self.tasks_changed(cx);
             }
         }
         self.reload(cx);
@@ -1054,13 +1072,10 @@ impl MatrixView {
             cx.notify();
         }
     }
-}
 
-impl Render for MatrixView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// All four quadrants with their controls, where the window has room for them.
+    fn render_grid(&mut self, window: &Window, today: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
-        let theme = cx.theme().clone();
-        let today = Local::now().date_naive();
         let [q0, q1, q2, q3] = self.quadrant_order.map(|quadrant| {
             let render = cx.processor(move |this, size, _, cx| this.render_quadrant(quadrant, today, size, cx));
             gpui::container_query(render)
@@ -1069,12 +1084,64 @@ impl Render for MatrixView {
                 .min_h_0()
         });
 
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .mt(layout::header_inset(window, cx))
+                    .h(px(56.))
+                    .flex_none()
+                    .px(px(22.))
+                    .gap_3()
+                    .child(
+                        Label::new(strings.section_matrix)
+                            .size(LabelSize::Large)
+                            .weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(self.render_profile_switcher(cx))
+                    .child(desktop_common::window_chrome::macos_window_drag_area(
+                        div().id("matrix-header-drag").flex_1().h_full(),
+                    ))
+                    .child(self.render_header_menu(cx)),
+            )
+            .when_some(self.notice.as_ref().filter(|_| !self.is_adapted(cx)), |el, notice| {
+                el.child(self.render_notice_banner(notice, cx))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(22.))
+                    .pt(px(8.))
+                    .pb(px(16.))
+                    .gap(px(16.))
+                    .child(h_flex().flex_1().min_w_0().min_h_0().items_stretch().gap(px(16.)).child(q0).child(q1))
+                    .child(h_flex().flex_1().min_w_0().min_h_0().items_stretch().gap(px(16.)).child(q2).child(q3)),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for MatrixView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_width_class(window);
+        let theme = cx.theme().clone();
+        let today = Local::now().date_naive();
+        let content = if self.is_compact() {
+            self.render_compact(today, window, cx)
+        } else {
+            self.render_grid(window, today, cx)
+        };
+
         let edit_modal = self
             .editing
             .as_ref()
-            .map(|(q, rule)| self.render_edit_modal(*q, rule, cx));
-        let task_ctx = self.task_menu.map(|(id, pos)| self.render_task_context_menu(id, pos, cx));
+            .map(|(q, rule)| self.render_edit_dialog(*q, rule, window, cx));
+        let task_ctx = self.task_menu.map(|menu| self.render_task_context_menu(menu, cx));
         let floating_detail = self.render_floating_detail(window, cx);
+        let confirm_delete = self.render_confirm_delete_profile(window, cx);
+        let profile_editor = self.render_profile_editor_modal(window, cx);
+        let floating_notice = self.render_floating_notice(window, cx);
 
         v_flex()
             .relative()
@@ -1101,42 +1168,12 @@ impl Render for MatrixView {
             }))
             .bg(theme.colors().background)
             .text_color(theme.colors().text)
-            .child(
-                h_flex()
-                    .mt(layout::header_inset(window, cx))
-                    .h(px(56.))
-                    .flex_none()
-                    .px(px(22.))
-                    .gap_3()
-                    .child(
-                        Label::new(strings.section_matrix)
-                            .size(LabelSize::Large)
-                            .weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(self.render_profile_switcher(cx))
-                    .child(desktop_common::window_chrome::macos_window_drag_area(
-                        div().id("matrix-header-drag").flex_1().h_full(),
-                    ))
-                    .child(self.render_header_menu(cx)),
-            )
-            .when_some(self.notice.as_ref(), |el, notice| {
-                el.child(self.render_notice_banner(notice, cx))
-            })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(22.))
-                    .pt(px(8.))
-                    .pb(px(16.))
-                    .gap(px(16.))
-                    .child(h_flex().flex_1().min_w_0().min_h_0().items_stretch().gap(px(16.)).child(q0).child(q1))
-                    .child(h_flex().flex_1().min_w_0().min_h_0().items_stretch().gap(px(16.)).child(q2).child(q3)),
-            )
+            .child(content)
+            .children(floating_notice)
             .children(task_ctx)
             .children(floating_detail)
             .children(edit_modal)
-            .children(self.render_confirm_delete_profile(cx))
-            .children(self.render_profile_editor_modal(cx))
+            .children(confirm_delete)
+            .children(profile_editor)
     }
 }

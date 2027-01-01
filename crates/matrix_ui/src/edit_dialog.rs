@@ -2,22 +2,45 @@ use fern_core::matrix::{MatrixDate, MatrixKind, QuadrantRule};
 use fern_core::Priority;
 use gpui::FontWeight;
 use ui::prelude::*;
-use ui::{Button, ButtonSize, ButtonVariant, Modal, Placement, PopoverAttachment, ToggleChip, popover};
+use ui::{BottomSheet, Placement, PopoverAttachment, adaptive::TOUCH_TARGET, popover};
 
 use desktop_common::habit_helpers::HABIT_EMOJI;
 use fern_i18n as i18n;
 
 use crate::MatrixView;
+use crate::compact::{CARD_PRIORITY, CONFIRM_PRIORITY};
 
 impl MatrixView {
-    /// Modal dialog "Edit Matrix": custom name (with emoji picker & validation), lists, tags
-    /// (case-insensitive + unavailable tag chips), dates, priorities, and item type.
-    /// Clicking outside does NOT discard edits; only explicit Close / Escape does.
-    pub(crate) fn render_edit_modal(&self, quadrant: usize, rule: &QuadrantRule, cx: &mut Context<Self>) -> AnyElement {
+    fn has_unsaved_edit(&self, cx: &App) -> bool {
+        self.editing.as_ref().is_some_and(|(quadrant, rule)| {
+            let (_, title) = self.quadrant_title(*quadrant, i18n::t(cx));
+            *rule != self.rules[*quadrant] || self.name_input.read(cx).text() != title.as_ref()
+        })
+    }
+
+    /// Closes the dialog. A finger does that by accident too, so there it asks before it drops changes.
+    pub(crate) fn close_edit(&mut self, cx: &mut Context<Self>) {
+        if self.is_adapted(cx) && self.has_unsaved_edit(cx) {
+            self.confirm_discard = true;
+            cx.notify();
+        } else {
+            self.finish_edit(None, cx);
+        }
+    }
+
+    /// The dialog "Edit Matrix": custom name (with emoji picker & validation), lists, tags
+    /// (case-insensitive + unavailable tag chips), dates, priorities, and item type. A click outside
+    /// the card does nothing.
+    pub(crate) fn render_edit_dialog(
+        &self,
+        quadrant: usize,
+        rule: &QuadrantRule,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
-        let color = Self::quadrant_color(quadrant, &theme);
-        let (numeral, _) = self.quadrant_title(quadrant, strings);
+        let compact = self.is_compact();
         let typed_name = self.name_input.read(cx).text().to_owned();
         let name_valid = QuadrantRule::validate_name(&typed_name);
 
@@ -49,11 +72,19 @@ impl MatrixView {
             }
         }
         let row = |label: &'static str, chips: Vec<ToggleChip>| {
+            if compact {
+                return v_flex()
+                    .gap_2()
+                    .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+                    .child(h_flex().min_w_0().flex_wrap().gap_2().children(chips))
+                    .into_any_element();
+            }
             h_flex()
                 .gap_2()
                 .items_start()
                 .child(div().w(px(74.)).flex_none().pt_1().child(Label::new(label).size(LabelSize::Small).color(Color::Muted)))
                 .child(div().flex_1().min_w_0().flex().flex_wrap().gap_1p5().children(chips))
+                .into_any_element()
         };
         let all = |id: &'static str, empty: bool, clear: Box<dyn Fn(&mut QuadrantRule)>| {
             chip(id.into(), strings.filter_all.into(), empty, clear)
@@ -165,7 +196,86 @@ impl MatrixView {
             })
             .collect();
 
-        Modal::new("matrix-edit-backdrop")
+        let name = v_flex()
+            .flex_none()
+            .gap_1()
+            .child(
+                h_flex()
+                    .h(touch_size(px(34.), cx))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if name_valid { theme.colors().border } else { theme.status().error })
+                    .bg(theme.colors().background)
+                    .child(Self::render_numeral(quadrant, &theme))
+                    .child(div().flex_1().min_w_0().child(self.name_input.clone()))
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                IconButton::new("matrix-name-emoji", IconName::Smile)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text(strings.habit_icon_tabs[1]))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.emoji_picker_open = !this.emoji_picker_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(self.emoji_picker_open, |el| {
+                                el.child(PopoverAttachment::new(
+                                    Placement::BelowRight,
+                                    popover(cx)
+                                        .w(px(236.))
+                                        .p_2()
+                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                            this.emoji_picker_open = false;
+                                            cx.notify();
+                                        }))
+                                        .child(div().flex().flex_wrap().gap_1().children(
+                                            HABIT_EMOJI.iter().enumerate().map(|(i, emoji)| {
+                                                div()
+                                                    .id(SharedString::from(format!("matrix-em-{i}")))
+                                                    .size(touch_size(px(28.), cx))
+                                                    .rounded(px(6.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(theme.colors().element_hover))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        let current = this.name_input.read(cx).text().to_owned();
+                                                        let next = if current.trim().is_empty() {
+                                                            (*emoji).to_owned()
+                                                        } else {
+                                                            format!("{emoji} {current}")
+                                                        };
+                                                        this.name_input.update(cx, |inp, cx| inp.set_text(next, cx));
+                                                        this.emoji_picker_open = false;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(*emoji)
+                                            }),
+                                        )),
+                                ))
+                            }),
+                    ),
+            )
+            .when(!name_valid, |el| {
+                el.child(Label::new(strings.matrix_invalid_name).size(LabelSize::XSmall).color(Color::Error))
+            });
+        let fields = v_flex()
+            .gap_3()
+            .child(row(strings.filter_lists, list_chips))
+            .child(row(strings.tags, tag_chips))
+            .child(row(strings.filter_date, date_chips))
+            .child(row(strings.filter_priority, priority_chips))
+            .child(row(strings.matrix_kind_label, kind_chips));
+        if compact {
+            return self.render_edit_sheet(name, fields, name_valid, window, cx);
+        }
+
+        let card = Modal::new("matrix-edit-backdrop")
             .width(px(500.))
             .max_height(px(600.))
             .child(
@@ -178,103 +288,12 @@ impl MatrixView {
                             .icon_color(Color::Muted)
                             .tooltip(Tooltip::text(strings.close))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.finish_edit(None, cx);
+                                this.close_edit(cx);
                             })),
                     ),
             )
-            // Name row + emoji picker
-            .child(
-                v_flex()
-                    .flex_none()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .h(px(34.))
-                            .px_2()
-                            .gap_2()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(if name_valid { theme.colors().border } else { theme.status().error })
-                            .bg(theme.colors().background)
-                            .child(
-                                div()
-                                    .size(px(16.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(color)
-                                    .text_color(theme::foreground_on(&[color], 3.))
-                                    .text_size(px(8.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(numeral),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.name_input.clone()))
-                            .child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        IconButton::new("matrix-name-emoji", IconName::Smile)
-                                            .icon_size(IconSize::Small)
-                                            .tooltip(Tooltip::text(strings.habit_icon_tabs[1]))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.emoji_picker_open = !this.emoji_picker_open;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .when(self.emoji_picker_open, |el| {
-                                        el.child(PopoverAttachment::new(
-                                            Placement::BelowRight,
-                                            popover(cx)
-                                                .w(px(236.))
-                                                .p_2()
-                                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                                    this.emoji_picker_open = false;
-                                                    cx.notify();
-                                                }))
-                                                .child(div().flex().flex_wrap().gap_1().children(
-                                                    HABIT_EMOJI.iter().enumerate().map(|(i, emoji)| {
-                                                        div()
-                                                            .id(SharedString::from(format!("matrix-em-{i}")))
-                                                            .size(px(28.))
-                                                            .rounded(px(6.))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .cursor_pointer()
-                                                            .hover(|s| s.bg(theme.colors().element_hover))
-                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                let current = this.name_input.read(cx).text().to_owned();
-                                                                let next = if current.trim().is_empty() {
-                                                                    (*emoji).to_owned()
-                                                                } else {
-                                                                    format!("{emoji} {current}")
-                                                                };
-                                                                this.name_input.update(cx, |inp, cx| inp.set_text(next, cx));
-                                                                this.emoji_picker_open = false;
-                                                                cx.notify();
-                                                            }))
-                                                            .child(*emoji)
-                                                    }),
-                                                )),
-                                        ))
-                                    }),
-                            ),
-                    )
-                    .when(!name_valid, |el| {
-                        el.child(Label::new(strings.matrix_invalid_name).size(LabelSize::XSmall).color(Color::Error))
-                    }),
-            )
-            .scrollable_body(
-                v_flex()
-                    .gap_3()
-                    .child(row(strings.filter_lists, list_chips))
-                    .child(row(strings.tags, tag_chips))
-                    .child(row(strings.filter_date, date_chips))
-                    .child(row(strings.filter_priority, priority_chips))
-                    .child(row(strings.matrix_kind_label, kind_chips)),
-            )
+            .child(name)
+            .scrollable_body(fields)
             .child(
                 h_flex()
                     .flex_none()
@@ -291,7 +310,7 @@ impl MatrixView {
                         Button::new("matrix-close", strings.close)
                             .variant(ButtonVariant::Secondary)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.finish_edit(None, cx);
+                                this.close_edit(cx);
                             })),
                     )
                     .child(
@@ -301,6 +320,79 @@ impl MatrixView {
                             .on_click(cx.listener(|this, _, _, cx| this.finish_edit(Some(true), cx))),
                     ),
             )
-            .into_any_element()
+            .into_any_element();
+        div()
+            .absolute()
+            .inset_0()
+            .test_id(|| "matrix-edit-dialog".to_owned())
+            .child(self.over_window(card, CARD_PRIORITY, window, cx))
+            .children(self.render_confirm_discard(window, cx)).into_any_element()
+    }
+
+    /// Save stays at the top, where neither the keyboard nor a long list of chips hides it.
+    fn render_edit_sheet(
+        &self,
+        name: impl IntoElement,
+        fields: impl IntoElement,
+        name_valid: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let strings = i18n::t(cx);
+        let header = h_flex()
+            .flex_none()
+            .min_h(TOUCH_TARGET)
+            .gap_2()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(strings.edit_matrix).size(LabelSize::Large).weight(FontWeight::SEMIBOLD).truncate(),
+                ),
+            )
+            .child(
+                div().flex_none().test_id(|| "matrix-edit-save".to_owned()).child(
+                    Button::new("matrix-save", strings.save)
+                        .variant(ButtonVariant::Primary)
+                        .disabled(!name_valid)
+                        .on_click(cx.listener(|this, _, _, cx| this.finish_edit(Some(true), cx))),
+                ),
+            );
+        let restore = Button::new("matrix-restore", strings.restore)
+            .variant(ButtonVariant::Ghost)
+            .on_click(cx.listener(|this, _, _, cx| this.finish_edit(Some(false), cx)));
+        let body = v_flex().id("matrix-edit-fields").pt_1().pb_2().gap_5().child(fields).child(h_flex().child(restore));
+        let content = v_flex()
+            .test_id(|| "matrix-edit-sheet".to_owned())
+            .h(BottomSheet::content_height(window))
+            .px_2()
+            .gap_3()
+            .child(header)
+            .child(name)
+            .child(v_scroll("matrix-edit-scroll", body).flex_1().min_h_0());
+        let view = cx.entity().downgrade();
+        let sheet = BottomSheet::new("matrix-edit-sheet", content).priority(0).on_dismiss(move |_, cx| {
+            view.update(cx, |this, cx| this.close_edit(cx)).ok();
+        });
+        div().child(sheet).children(self.render_confirm_discard(window, cx)).into_any_element()
+    }
+
+    fn render_confirm_discard(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let strings = i18n::t(cx);
+        self.confirm_discard.then(|| {
+            let dialog = ConfirmDialog::new(
+                "matrix-discard-edit",
+                strings.habit_discard_confirm,
+                strings.cancel,
+                strings.focus_discard,
+            )
+            .width(px(320.))
+            .destructive(true)
+            .on_cancel(cx.listener(|this, _, _, cx| {
+                this.confirm_discard = false;
+                cx.notify();
+            }))
+            .on_confirm(cx.listener(|this, _, _, cx| this.finish_edit(None, cx)))
+            .into_any_element();
+            self.over_window(dialog, CONFIRM_PRIORITY, window, cx)
+        })
     }
 }

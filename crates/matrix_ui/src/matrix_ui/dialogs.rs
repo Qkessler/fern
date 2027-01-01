@@ -1,13 +1,15 @@
 use chrono::{Duration, Local};
 use desktop_common::text_input::{Mode, Submitted, TextInput};
+use desktop_common::undo::UndoAction;
 use fern_core::{Id, Kind, Priority};
-use fern_i18n as i18n;
-use gpui::{AnyElement, Focusable, FontWeight, Point};
+use fern_i18n::{self as i18n, Strings};
+use gpui::{AnyElement, FontWeight, Point};
 use task_ui::task_detail::StartFocus;
 use task_ui::task_rows;
 use ui::prelude::*;
-use ui::{Button, ButtonVariant, ConfirmDialog, Modal, Placement, PopoverAttachment, popover};
+use ui::{Button, ButtonSize, ButtonVariant, ConfirmDialog, Modal, Placement, PopoverAttachment, popover};
 
+use super::compact::{CARD_PRIORITY, CONFIRM_PRIORITY};
 use crate::{MatrixView, OpenTask};
 
 pub(super) enum MatrixNotice {
@@ -15,9 +17,64 @@ pub(super) enum MatrixNotice {
     AlreadyInQuadrant,
     DropUnsupported,
     Failed,
+    Moved(SharedString),
+    Undo(UndoAction, String),
 }
 
+impl MatrixNotice {
+    pub(super) fn message(&self, strings: &Strings) -> (String, Color) {
+        match self {
+            Self::SavedElsewhere(destination) => {
+                (strings.matrix_saved_elsewhere.replace("{destination}", destination), Color::Default)
+            }
+            Self::AlreadyInQuadrant => (strings.matrix_already_in_quadrant.to_owned(), Color::Muted),
+            Self::DropUnsupported => (strings.matrix_drop_unsupported.to_owned(), Color::Warning),
+            Self::Failed => (strings.task_save_failed.to_owned(), Color::Error),
+            Self::Moved(destination) => (strings.matrix_moved.replace("{destination}", destination), Color::Default),
+            Self::Undo(_, label) => (label.clone(), Color::Default),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TaskMenu {
+    pub(super) id: Id,
+    /// The quadrant whose row was pressed: a task can be in several.
+    pub(super) quadrant: usize,
+    pub(super) position: Point<Pixels>,
+}
+
+/// Room for two quadrants beside each other.
+pub(super) const ADAPTED_MENU_WIDTH: Pixels = px(320.);
+const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl MatrixView {
+    pub(super) fn show_notice(&mut self, notice: MatrixNotice, cx: &mut Context<Self>) {
+        self.set_notice(Some(notice), cx);
+    }
+
+    /// One that floats over the tasks goes away by itself.
+    pub(super) fn set_notice(&mut self, notice: Option<MatrixNotice>, cx: &mut Context<Self>) {
+        self.notice_timer = (notice.is_some() && self.is_adapted(cx)).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(NOTICE_TIME).await;
+                this.update(cx, |this, cx| {
+                    this.notice = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        self.notice = notice;
+        cx.notify();
+    }
+
+    pub(super) fn offer_undo(&mut self, action: UndoAction, label: String, cx: &mut Context<Self>) {
+        if self.is_adapted(cx) {
+            self.show_notice(MatrixNotice::Undo(action, label), cx);
+        }
+    }
+
     pub(super) fn profile_setting_key(&self, base: &str) -> String {
         let first_id = self.profiles.first().map(|p| p.id);
         match self.active_profile_id {
@@ -58,7 +115,7 @@ impl MatrixView {
             this.save_profile_editor(cx);
         })
         .detach();
-        window.focus(&input.focus_handle(cx), cx);
+        Self::focus_field(&input, window, cx);
         self.profile_editor = Some((editing, input));
         cx.notify();
     }
@@ -119,8 +176,7 @@ impl MatrixView {
 
     pub(super) fn render_task_context_menu(
         &self,
-        id: Id,
-        pos: Point<Pixels>,
+        TaskMenu { id, quadrant, position }: TaskMenu,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
@@ -133,19 +189,48 @@ impl MatrixView {
         let is_note = task.kind == Kind::Note;
         let read_only = self.is_task_read_only(id);
 
-        div()
-            .id("matrix-task-ctx")
-            .absolute()
-            .left(pos.x)
-            .top(pos.y)
-            .occlude()
-            .child(
+        let adapted = self.is_adapted(cx);
+        let tiles = (adapted && !read_only).then(|| {
+            let chosen = self.matching_quadrants(&task);
+            let tiles = self.render_quadrant_tiles(
+                "matrix-move-to",
+                chosen,
+                move |this, quadrant, _, cx| {
+                    this.task_menu = None;
+                    if !chosen[quadrant] {
+                        this.drop_on(id, quadrant, cx);
+                    }
+                    cx.notify();
+                },
+                cx,
+            );
+            Self::captioned(strings.move_to, tiles)
+        });
+        let (above, below) = if adapted { self.neighbours(id, quadrant) } else { (None, None) };
+        let shift = |key: &'static str, icon, label, other: Option<Id>, cx: &mut Context<Self>| {
+            other.map(|other| {
+                ListItem::new(key)
+                    .height(px(30.))
+                    .start_slot(Icon::new(icon).color(Color::Muted))
+                    .child(Label::new(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.task_menu = None;
+                        this.swap_tasks(id, other, quadrant, cx);
+                    }))
+            })
+        };
+        let move_up = shift("mctx-up", IconName::ArrowUp, strings.move_up, above, cx);
+        let move_down = shift("mctx-down", IconName::ArrowDown, strings.move_down, below, cx);
+
+        PopoverAttachment::at(
+            position,
                 popover(cx)
-                    .min_w(px(190.))
+                    .map(|el| if adapted { el.w(ADAPTED_MENU_WIDTH) } else { el.min_w(px(190.)) })
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.task_menu = None;
                         cx.notify();
                     }))
+                    .children(tiles)
                     .child(
                         ListItem::new("mctx-open")
                             .height(px(32.))
@@ -175,7 +260,7 @@ impl MatrixView {
                                         .unwrap_or(Color::Muted);
                                     div()
                                         .id(SharedString::from(format!("mctx-p-{}", p.to_i64())))
-                                        .size(px(26.))
+                                        .size(touch_size(px(26.), cx))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -205,6 +290,8 @@ impl MatrixView {
                             ),
                         )
                     })
+                    .children(move_up)
+                    .children(move_down)
                     .when(!read_only, |el| {
                         el.child(
                             ListItem::new("mctx-today")
@@ -288,8 +375,8 @@ impl MatrixView {
                                 })),
                         )
                     }),
-            )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_profile_switcher(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -378,10 +465,14 @@ impl MatrixView {
         });
         div()
             .relative()
+            .min_w_0()
             .child(
                 h_flex()
                     .id("matrix-profile-switcher")
-                    .h(px(28.))
+                    .test_id(|| "matrix-profile-switcher".to_owned())
+                    .h(touch_size(px(28.), cx))
+                    .min_w_0()
+                    .max_w_full()
                     .px_2p5()
                     .gap_1()
                     .rounded(px(6.))
@@ -391,7 +482,7 @@ impl MatrixView {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme.colors().ghost_element_hover))
                     .child(Icon::new(IconName::LayoutGrid).size(IconSize::XSmall).color(Color::Muted))
-                    .child(Label::new(active_name).size(LabelSize::Small))
+                    .child(div().min_w_0().child(Label::new(active_name).size(LabelSize::Small).truncate()))
                     .child(Icon::new(IconName::ChevronDown).size(IconSize::XSmall).color(Color::Muted))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.profile_menu = !this.profile_menu;
@@ -405,7 +496,8 @@ impl MatrixView {
     pub(super) fn render_header_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         div()
-            .debug_selector(|| "matrix-header-menu-trigger".to_owned())
+            .flex_none()
+            .test_id(|| "matrix-header-menu-trigger".to_owned())
             .relative()
             .child(
                 IconButton::new("matrix-more", IconName::Ellipsis)
@@ -492,15 +584,7 @@ impl MatrixView {
     pub(super) fn render_notice_banner(&self, notice: &MatrixNotice, cx: &mut Context<Self>) -> AnyElement {
         let strings = i18n::t(cx);
         let theme = cx.theme();
-        let (message, color) = match notice {
-            MatrixNotice::SavedElsewhere(destination) => (
-                strings.matrix_saved_elsewhere.replace("{destination}", destination.as_ref()),
-                Color::Default,
-            ),
-            MatrixNotice::AlreadyInQuadrant => (strings.matrix_already_in_quadrant.to_owned(), Color::Muted),
-            MatrixNotice::DropUnsupported => (strings.matrix_drop_unsupported.to_owned(), Color::Warning),
-            MatrixNotice::Failed => (strings.task_save_failed.to_owned(), Color::Error),
-        };
+        let (message, color) = notice.message(strings);
         h_flex()
             .flex_none()
             .mx(px(22.))
@@ -510,6 +594,14 @@ impl MatrixView {
             .rounded(px(6.))
             .bg(theme.colors().surface_background)
             .child(div().flex_1().min_w_0().child(Label::new(message).color(color)))
+            .when(matches!(notice, MatrixNotice::Undo(..)), |banner| {
+                banner.child(
+                    Button::new("matrix-undo", strings.undo)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| this.apply_undo(cx))),
+                )
+            })
             .child(
                 IconButton::new("matrix-dismiss-add-notice", IconName::X)
                     .tooltip(Tooltip::text(strings.close))
@@ -526,9 +618,12 @@ impl MatrixView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.is_compact() {
+            return None;
+        }
         let max_detail_h = window.viewport_size().height * 0.85;
         self.detail_task.and(self.detail.clone()).map(|detail| {
-            Modal::new("matrix-detail-backdrop")
+            let card = Modal::new("matrix-detail-backdrop")
                 .width(px(460.))
                 .height(px(560.))
                 .max_height(max_detail_h)
@@ -541,14 +636,15 @@ impl MatrixView {
                     }
                 }))
                 .child(detail)
-                .into_any_element()
+                .into_any_element();
+            self.over_window(card, CARD_PRIORITY, window, cx)
         })
     }
 
-    pub(super) fn render_confirm_delete_profile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_confirm_delete_profile(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let strings = i18n::t(cx);
         self.confirm_delete_profile.clone().map(|(id, name)| {
-            ConfirmDialog::new(
+            let dialog = ConfirmDialog::new(
                 "matrix-delete-profile-modal",
                 format!("{} \"{name}\"?", strings.delete),
                 strings.cancel,
@@ -566,11 +662,12 @@ impl MatrixView {
                     this.delete_profile(id, cx);
                     window.focus(&this.focus, cx);
                 }))
-                .into_any_element()
+                .into_any_element();
+            self.over_window(dialog, CONFIRM_PRIORITY, window, cx)
         })
     }
 
-    pub(super) fn render_profile_editor_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_profile_editor_modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let strings = i18n::t(cx);
         let theme = cx.theme().clone();
         self.profile_editor.as_ref().map(|(editing, input)| {
@@ -580,7 +677,7 @@ impl MatrixView {
                 strings.matrix_new_profile
             };
             let can_save = !input.read(cx).text().trim().is_empty();
-            Modal::new("matrix-profile-editor-backdrop")
+            let dialog = Modal::new("matrix-profile-editor-backdrop")
                 .width(px(320.))
                 .padding(px(16.))
                 .on_dismiss(cx.listener(|this, _, window, cx| {
@@ -592,7 +689,7 @@ impl MatrixView {
                 .child(Label::new(strings.matrix_profile_name).size(LabelSize::XSmall).color(Color::Muted))
                 .child(
                     div()
-                        .h(px(32.))
+                        .h(touch_size(px(32.), cx))
                         .px_2p5()
                         .flex()
                         .items_center()
@@ -622,7 +719,8 @@ impl MatrixView {
                                 .on_click(cx.listener(|this, _, _, cx| this.save_profile_editor(cx))),
                         ),
                 )
-                .into_any_element()
+                .into_any_element();
+            self.over_window(dialog, CARD_PRIORITY, window, cx)
         })
     }
 }

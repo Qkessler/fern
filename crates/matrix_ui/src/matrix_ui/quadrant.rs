@@ -10,8 +10,9 @@ use task_ui::drag::DraggedTask;
 use task_ui::{lists_panel, row_layout};
 use task_ui::task_rows::{self, GroupBy, SortBy};
 use ui::prelude::*;
-use ui::{EmptyState, Placement, PopoverAttachment, scrollable_popover};
+use ui::{EmptyState, Placement, PopoverAttachment, TouchHighlight, scrollable_popover};
 
+use super::dialogs::{ADAPTED_MENU_WIDTH, TaskMenu};
 use crate::{MatrixView, OpenTask};
 
 /// A quadrant's Group by, Sort by, and Order direction.
@@ -510,7 +511,7 @@ impl MatrixView {
                     el.child(
                         row_layout::due_button(button_id, task, label, header_day, color, strings, cx)
                             .debug_selector(move || format!("matrix-due-toggle-{id}"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .when(!touch::active(cx), |el| el.on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Err(err) = this.store.update_preferences(|p| p.countdown_dates = !p.countdown_dates) {
                                     desktop_common::logging::log_error("matrix_ui", format!("failed to toggle countdown dates: {err:#}"));
@@ -523,7 +524,7 @@ impl MatrixView {
                                     );
                                 }
                                 cx.notify();
-                            })),
+                            }))),
                     )
                 });
                 row.child(schedule)
@@ -536,63 +537,29 @@ impl MatrixView {
                 el.child(row_layout::deadline(badge_id, task, badge, strings, cx))
             });
 
-        let marker = if is_note {
-            div()
-                .flex_none()
-                .w(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(IconName::FileText).size(IconSize::Small).color(Color::Muted))
-                .into_any_element()
-        } else {
-            Checkbox::new(SharedString::from(format!("matrix-cb-{quadrant}-{id}")))
-                .toggle_state(completed)
-                .in_progress(task.is_in_progress())
-                .tint(task_rows::priority_color(task.priority, &theme))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_complete(id, cx);
-                }))
-                .into_any_element()
-        };
+        let marker = self.render_marker(task, quadrant, cx);
+        let touch = touch::active(cx);
 
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("matrix-q{quadrant}-task-{id}")))
-            .debug_selector(move || format!("matrix-task-{id}"))
-            .min_h(px(40.))
+            .test_id(move || format!("matrix-task-{id}"))
+            .relative()
+            .min_h(touch_size(px(40.), cx))
             .flex_none()
             .gap(px(8.))
             .pl(px(8. + indent))
             .pr_2()
             .rounded(px(6.))
             .cursor_pointer()
-            .when(selected, |el| el.bg(theme.colors().element_selected))
+            .when(selected && self.marks_selection(cx), |el| el.bg(theme.colors().element_selected))
             .hover(|s| s.bg(theme.colors().ghost_element_hover))
+            .child(TouchHighlight::new("press"))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .drag_over::<DraggedTask>(|s, _, _, cx| s.border_t_2().border_color(cx.theme().colors().accent))
             .on_drop(cx.listener(move |this, dragged: &DraggedTask, _, cx| {
                 cx.stop_propagation();
                 this.drop_task_on_task(dragged.id, id, quadrant, cx);
             }))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                this.selected_task = Some(id);
-                if event.click_count() >= 2 {
-                    this.close_detail_card(cx);
-                    cx.emit(OpenTask(id));
-                } else {
-                    this.open_detail_card(id, window, cx);
-                }
-            }))
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.selected_task = Some(id);
-                    this.task_menu = Some((id, ev.position));
-                    cx.notify();
-                }),
-            )
             .when(has_children, |el| {
                 el.child(
                     div()
@@ -600,8 +567,7 @@ impl MatrixView {
                         .flex_none()
                         .self_start()
                         .mt(px(10.))
-                        .w(px(16.))
-                        .h(px(16.))
+                        .map(|el| if touch { el.w(px(32.)).h(px(44.)).mt(px(-4.)).ml(px(-8.)) } else { el.size(px(16.)) })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -631,16 +597,81 @@ impl MatrixView {
                     .border_b_1()
                     .border_color(theme.colors().border_variant)
                     .child(row_layout::content(title, metadata)),
-            )
-            .into_any_element()
+            );
+        self.bind_task_row(row, id, quadrant, cx).into_any_element()
     }
 
-    pub(super) fn render_quadrant(&self, quadrant: usize, today: NaiveDate, size: gpui::Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        let width = size.width;
+    pub(super) fn render_marker(&self, task: &Task, quadrant: usize, cx: &mut Context<Self>) -> AnyElement {
+        let id = task.id;
+        if task.kind == Kind::Note {
+            return div()
+                .flex_none()
+                .w(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(IconName::FileText).size(IconSize::Small).color(Color::Muted))
+                .into_any_element();
+        }
+        let checkbox = Checkbox::new(SharedString::from(format!("matrix-cb-{quadrant}-{id}")))
+            .toggle_state(task.is_completed())
+            .in_progress(task.is_in_progress())
+            .tint(task_rows::priority_color(task.priority, cx.theme()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_complete(id, cx);
+            }));
+        div().flex_none().test_id(move || format!("matrix-check-{id}")).child(checkbox).into_any_element()
+    }
+
+    /// Opens the task with a click, and its menu with a right click or a long press.
+    pub(super) fn bind_task_row<Row: StatefulInteractiveElement>(
+        &self,
+        row: Row,
+        id: Id,
+        quadrant: usize,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            this.selected_task = Some(id);
+            if event.click_count() >= 2 && !touch::active(cx) {
+                this.close_detail_card(cx);
+                cx.emit(OpenTask(id));
+            } else {
+                this.open_detail_card(id, window, cx);
+            }
+        }))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.selected_task = Some(id);
+                this.task_menu = Some(TaskMenu { id, quadrant, position: event.position });
+                cx.notify();
+            }),
+        )
+    }
+
+    /// The Roman numeral that stands for the quadrant, on its colour.
+    pub(crate) fn render_numeral(quadrant: usize, theme: &theme::Theme) -> Div {
+        let color = Self::quadrant_color(quadrant, theme);
+        div()
+            .size(px(16.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(color)
+            .text_color(theme::foreground_on(&[color], 3.))
+            .text_size(px(8.))
+            .font_weight(FontWeight::BOLD)
+            .child(["I", "II", "III", "IV"][quadrant])
+    }
+
+    /// A quadrant's groups and tasks, then what is completed.
+    pub(super) fn render_quadrant_rows(&self, quadrant: usize, today: NaiveDate, width: Pixels, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let strings = i18n::t(cx);
-        let theme = cx.theme().clone();
-        let color = Self::quadrant_color(quadrant, &theme);
-        let (numeral, title) = self.quadrant_title(quadrant, strings);
         let cache = &self.cache[quadrant];
 
         let list_name = |list: Option<Id>| -> SharedString {
@@ -656,7 +687,8 @@ impl MatrixView {
                 content.push(
                     h_flex()
                         .id(SharedString::from(format!("q{quadrant}-grp-{label}")))
-                        .h(px(28.))
+                        .h(touch_size(px(28.), cx))
+                        .when(touch::active(cx), |header| header.flex_none())
                         .gap_1()
                         .px_1()
                         .cursor_pointer()
@@ -691,7 +723,8 @@ impl MatrixView {
             content.push(
                 h_flex()
                     .id(SharedString::from(format!("q{quadrant}-completed-hdr")))
-                    .h(px(28.))
+                    .h(touch_size(px(28.), cx))
+                    .when(touch::active(cx), |header| header.flex_none())
                     .mt_1()
                     .gap_1()
                     .px_1()
@@ -722,7 +755,76 @@ impl MatrixView {
                 }
             }
         }
+        content
+    }
 
+    /// The "…" button of a quadrant with its menu.
+    pub(super) fn render_quadrant_menu(&self, quadrant: usize, cx: &mut Context<Self>) -> Div {
+        let strings = i18n::t(cx);
+        let swap = (self.is_adapted(cx) && self.menu == Some(quadrant)).then(|| {
+            let tiles = self.render_quadrant_tiles(
+                "matrix-swap-with",
+                std::array::from_fn(|other| other == quadrant),
+                move |this, other, _, cx| {
+                    this.menu = None;
+                    this.swap_quadrants(quadrant, other, cx);
+                    cx.notify();
+                },
+                cx,
+            );
+            Self::captioned(strings.matrix_swap_with, tiles)
+        });
+        div()
+            .relative()
+            .flex_none()
+            .test_id(move || format!("matrix-quadrant-menu-{quadrant}"))
+            .child(
+                IconButton::new(SharedString::from(format!("quadrant-more-{quadrant}")), IconName::Ellipsis)
+                    .size(px(22.))
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted)
+                    .hover_icon_color(Color::Icon)
+                    .tooltip(Tooltip::text(strings.more))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.menu = if this.menu == Some(quadrant) { None } else { Some(quadrant) };
+                        this.menu_row = None;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })),
+            )
+            .when(self.menu == Some(quadrant), |el| {
+                let items = v_flex()
+                    .child(
+                        div().test_id(|| "quadrant-edit".to_owned()).child(
+                            ListItem::new("quadrant-edit")
+                                .start_slot(Icon::new(IconName::Pencil).color(Color::Icon))
+                                .child(Label::new(strings.edit))
+                                .on_click(cx.listener(move |this, _, _, cx| this.start_edit(quadrant, cx))),
+                        ),
+                    )
+                    .children(self.render_view_rows(quadrant, cx))
+                    .children(swap);
+                el.child(PopoverAttachment::new(
+                    Placement::BelowRight,
+                    scrollable_popover("quadrant-view-menu", items, None, cx)
+                        .map(|el| if self.is_adapted(cx) { el.w(ADAPTED_MENU_WIDTH) } else { el.min_w(px(230.)) })
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            this.menu_row = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ))
+            })
+    }
+
+    pub(super) fn render_quadrant(&self, quadrant: usize, today: NaiveDate, size: gpui::Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let strings = i18n::t(cx);
+        let theme = cx.theme().clone();
+        let color = Self::quadrant_color(quadrant, &theme);
+        let (numeral, title) = self.quadrant_title(quadrant, strings);
+        let cache = &self.cache[quadrant];
+        let content = self.render_quadrant_rows(quadrant, today, size.width, cx);
         let empty = content.is_empty();
         let drag_title = title.clone();
 
@@ -751,20 +853,7 @@ impl MatrixView {
                     .on_drag(DraggedQuadrant { quadrant, title: drag_title }, |dragged, _, _, cx| {
                         cx.new(|_| dragged.clone())
                     })
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(color)
-                            .text_color(theme::foreground_on(&[color], 3.))
-                            .text_size(px(8.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(numeral),
-                    )
+                    .child(Self::render_numeral(quadrant, &theme))
                     .child(
                         div().flex_1().min_w_0().child(
                             h_flex()
@@ -802,44 +891,9 @@ impl MatrixView {
                     )
                     .child(
                         div()
-                            .relative()
                             .opacity(if self.menu == Some(quadrant) || touch::active(cx) { 1. } else { 0. })
                             .group_hover(header_group, |s| s.opacity(1.))
-                            .child(
-                                IconButton::new(SharedString::from(format!("quadrant-more-{quadrant}")), IconName::Ellipsis)
-                                    .size(px(22.))
-                                    .icon_size(IconSize::Small)
-                                    .icon_color(Color::Muted)
-                                    .hover_icon_color(Color::Icon)
-                                    .tooltip(Tooltip::text(strings.more))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.menu = if this.menu == Some(quadrant) { None } else { Some(quadrant) };
-                                        this.menu_row = None;
-                                        window.focus(&this.focus, cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(self.menu == Some(quadrant), |el| {
-                                let items = v_flex()
-                                    .child(
-                                        ListItem::new("quadrant-edit")
-                                            .start_slot(Icon::new(IconName::Pencil).color(Color::Icon))
-                                            .child(Label::new(strings.edit))
-                                            .on_click(cx.listener(move |this, _, _, cx| this.start_edit(quadrant, cx))),
-                                    )
-                                    .children(self.render_view_rows(quadrant, cx));
-                                el.child(PopoverAttachment::new(
-                                    Placement::BelowRight,
-                                    scrollable_popover("quadrant-view-menu", items, None, cx)
-                                        .min_w(px(230.))
-                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                            this.menu = None;
-                                            this.menu_row = None;
-                                            cx.notify();
-                                        }))
-                                        .into_any_element(),
-                                ))
-                            }),
+                            .child(self.render_quadrant_menu(quadrant, cx)),
                     )
             })
             .child(
@@ -867,6 +921,18 @@ impl MatrixView {
                                         .debug_selector(|| format!("matrix-add-input-{quadrant}"))
                                         .child(input.clone()),
                                 )
+                                .when(touch::active(cx), |el| {
+                                    el.child(
+                                        IconButton::new("matrix-add-close", IconName::X)
+                                            .size(px(22.))
+                                            .icon_size(IconSize::Small)
+                                            .icon_color(Color::Muted)
+                                            .aria_label(strings.close)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.close_add(window, cx);
+                                            })),
+                                    )
+                                })
                         }))
                         .when(empty && self.adding.as_ref().is_none_or(|(q, _)| *q != quadrant), |el| {
                             el.child(
