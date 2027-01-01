@@ -181,7 +181,15 @@ impl_workspace_section!(
             self.update(cx, |horizons, cx| horizons.go_home(window, cx));
         }
     },
-    MatrixView,
+    MatrixView {
+        fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
+            self.update(cx, |matrix, cx| matrix.go_back(window, cx))
+        }
+
+        fn go_home(&self, window: &mut Window, cx: &mut App) {
+            self.update(cx, |matrix, cx| matrix.go_home(window, cx));
+        }
+    },
     CountdownView {
         fn go_back(&self, window: &mut Window, cx: &mut App) -> bool {
             self.update(cx, |countdown, cx| countdown.go_back(window, cx))

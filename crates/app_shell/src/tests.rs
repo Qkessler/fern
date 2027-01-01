@@ -646,6 +646,22 @@ fn going_back_leads_from_a_day_to_the_week_it_was_opened_from(cx: &mut gpui::Tes
 
 #[cfg(not(windows))]
 #[gpui::test]
+fn going_back_leads_from_a_quadrant_to_the_matrix_then_to_more(cx: &mut gpui::TestAppContext) {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let (_, cx) = phone_shell(store, cx);
+    tap("bottom-tab-more", cx);
+    tap("more-section-matrix", cx);
+    tap("matrix-open-1", cx);
+    assert!(cx.debug_bounds("matrix-pane-1").is_some());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("matrix-overview-1").is_some());
+    assert!(cx.debug_bounds("more-page").is_none());
+    swipe_back(cx);
+    assert!(cx.debug_bounds("more-page").is_some());
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
 fn going_back_from_more_leaves_the_task_under_it_open_and_keys_working(cx: &mut gpui::TestAppContext) {
     let store = Rc::new(Store::open_in_memory().unwrap());
     let task = store.add_task("Call bank").unwrap().id;
