@@ -6,6 +6,7 @@
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db add "Buy milk"
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db complete <task id>
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db note <task id> "Two litres"
+//! cargo run -p desktop_sync --example sync_peer -- --data peer.db priority <task id> high
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db list
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db focus "Read" 25
 //! cargo run -p desktop_sync --example sync_peer -- --data peer.db sessions
@@ -24,7 +25,7 @@ use desktop_sync::exchange::{SyncPeer, run_sync_exchange};
 use fern_core::focus::FocusSession;
 use fern_core::habit::Habit;
 use fern_core::sync::SyncConfig;
-use fern_core::{Countdown, CountdownKind, Id, Store, Task};
+use fern_core::{Countdown, CountdownKind, Id, Priority, Store, Task};
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
@@ -35,6 +36,7 @@ commands:
   add TITLE        add a task to the Inbox
   complete ID      complete a task
   note ID TEXT     replace a task's notes
+  priority ID NAME set a task's priority: none, low, medium or high
   list             list every task
   focus TITLE MIN  record a focus session that ends now
   sessions         list every focus session
@@ -64,6 +66,10 @@ fn main() -> Result<()> {
         ["add", title] => task_json(&store.add_task(title)?),
         ["complete", id] => edit(&store, id, |task_id| store.complete(task_id, true).map(drop))?,
         ["note", id, text] => edit(&store, id, |task_id| store.set_notes(task_id, text))?,
+        ["priority", id, name] => {
+            let priority: Priority = serde_json::from_value(json!(name)).context(USAGE)?;
+            edit(&store, id, |task_id| store.set_priority(task_id, priority))?
+        }
         ["list"] => store.tasks()?.iter().map(task_json).collect(),
         ["focus", title, minutes] => record_focus(&store, title, minutes)?,
         ["sessions"] => store.focus_sessions()?.iter().map(session_json).collect(),
@@ -139,6 +145,7 @@ fn task_json(task: &Task) -> Value {
         "id": task.id.to_string(),
         "title": task.title,
         "notes": task.notes,
+        "priority": task.priority,
         "completed": task.completed_at.is_some(),
         "deleted": task.deleted_at.is_some(),
     })
