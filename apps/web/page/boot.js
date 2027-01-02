@@ -1,5 +1,6 @@
 import init from "./fern_web.js";
 import "./audio.js";
+import "./keyboard_slide.js";
 import { start as startTextFields } from "./native_fields.js";
 import { pageText } from "./page_text.js";
 import { becomeOnlyTab } from "./single_tab.js";
